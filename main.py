@@ -131,7 +131,7 @@ async def main() -> None:
             await asyncio.gather(
                 run_web_server(controller),
                 rss.run(session, raw_queue),
-                tg.run(raw_queue),
+                tg.run(session, raw_queue),
                 news_worker(raw_queue, analyzer, engine, router, storage, dirty_tickers),
                 market_and_decision_loop(controller, dirty_tickers),
             )

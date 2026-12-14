@@ -6,6 +6,7 @@ import feedparser
 from broker.base import BaseBroker
 from broker.tinvest_broker import TInvestBroker
 from collectors.moex import BROWSER_HEADERS, MoexCollector
+from collectors.telegram import TelegramCollector
 from config import settings
 from core.analyzer import LLMAnalyzer
 from core.risk_manager import RiskManager
@@ -253,26 +254,50 @@ class AgentController:
             "details": f"Доступно лент: {ok_cnt} из {len(feeds)}",
         })
 
-        # 5. Telegram
-        if not settings.tg_api_id or not settings.tg_api_hash:
+        # 5. Telegram (публичные каналы t.me/s/ или Telethon)
+        tg_channels = self.router.get_active_tg_channels()
+        sess = Path(f"{settings.tg_session_name}.session")
+        if settings.tg_api_id and settings.tg_api_hash and sess.exists():
             results.append({
                 "service": "Telegram (Telethon)",
+                "status": "OK",
+                "latency_ms": 0,
+                "details": f"Сессия активна | каналов: {len(tg_channels)}",
+            })
+        elif not tg_channels:
+            results.append({
+                "service": "Telegram (Web t.me/s)",
                 "status": "SKIP",
                 "latency_ms": 0,
-                "details": "TG_API_ID / TG_API_HASH не настроены",
+                "details": "Нет активных каналов в профилях",
             })
         else:
-            sess = Path(f"{settings.tg_session_name}.session")
-            results.append({
-                "service": "Telegram (Telethon)",
-                "status": "OK" if sess.exists() else "WARN",
-                "latency_ms": 0,
-                "details": (
-                    f"Сессия активна | каналов: {len(self.router.get_active_tg_channels())}"
-                    if sess.exists()
-                    else "Файл .session ещё не создан"
-                ),
-            })
+            sample_ch = tg_channels[0]
+            t0 = time.perf_counter()
+            try:
+                posts = await TelegramCollector.fetch_channel_posts(self.session, sample_ch)
+                ms = int((time.perf_counter() - t0) * 1000)
+                if posts:
+                    results.append({
+                        "service": "Telegram (Web t.me/s)",
+                        "status": "OK",
+                        "latency_ms": ms,
+                        "details": f"Публичный режим (без API) | @{sample_ch}: {len(posts)} постов | всего каналов: {len(tg_channels)}",
+                    })
+                else:
+                    results.append({
+                        "service": "Telegram (Web t.me/s)",
+                        "status": "WARN",
+                        "latency_ms": ms,
+                        "details": f"Страница @{sample_ch} открылась, но посты не распознаны",
+                    })
+            except Exception as e:
+                results.append({
+                    "service": "Telegram (Web t.me/s)",
+                    "status": "FAIL",
+                    "latency_ms": int((time.perf_counter() - t0) * 1000),
+                    "details": f"Не удалось открыть t.me/s/{sample_ch}: {str(e)[:100]}",
+                })
 
         # 6. X.com (отключён)
         results.append({

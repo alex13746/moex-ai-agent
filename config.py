@@ -57,6 +57,7 @@ class Settings(BaseSettings):
     # Интервалы опроса (сек)
     market_poll_sec: int = 60
     rss_poll_sec: int = 90
+    tg_poll_sec: int = 60
     x_poll_sec: int = 180
 
     @field_validator("tg_api_id", "tg_api_hash", "x_bearer_token", mode="before")
