@@ -138,7 +138,7 @@ class StreamRouter:
             return "telegram_aggregator"
         return "community_media"
 
-    def is_near_duplicate(self, text: str, threshold: float = 0.65) -> bool:
+    def is_near_duplicate(self, text: str, threshold: float = 0.50) -> bool:
         tokens = set(re.findall(r"[а-яёa-z0-9]{4,}", text.lower()))
         if len(tokens) < 3:
             return False

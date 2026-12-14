@@ -1,5 +1,5 @@
 import json
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 import aiosqlite
 from config import settings
@@ -37,6 +37,8 @@ class AgentStorage:
                 max_daily_loss_pct REAL NOT NULL,
                 fast_model TEXT NOT NULL DEFAULT 'deepseek-v4-flash',
                 smart_model TEXT NOT NULL DEFAULT 'deepseek-v4-pro',
+                max_tokens_per_hour INTEGER NOT NULL DEFAULT 1500,
+                max_tokens_per_day INTEGER NOT NULL DEFAULT 15000,
                 updated_at TEXT NOT NULL
             );
 
@@ -128,6 +130,8 @@ class AgentStorage:
         await self._ensure_column("agent_control", "fast_model", f"TEXT NOT NULL DEFAULT '{settings.fast_model}'")
         await self._ensure_column("agent_control", "smart_model", f"TEXT NOT NULL DEFAULT '{settings.smart_model}'")
         await self._ensure_column("ticker_radar", "sector", "TEXT NOT NULL DEFAULT 'general'")
+        await self._ensure_column("agent_control", "max_tokens_per_hour", f"INTEGER NOT NULL DEFAULT {settings.max_tokens_per_hour}")
+        await self._ensure_column("agent_control", "max_tokens_per_day", f"INTEGER NOT NULL DEFAULT {settings.max_tokens_per_day}")
 
         cur = await self._conn.execute("SELECT id FROM agent_control WHERE id = 1")
         if not await cur.fetchone():
@@ -147,6 +151,8 @@ class AgentStorage:
                     settings.max_daily_loss_pct,
                     settings.fast_model,
                     settings.smart_model,
+                    settings.max_tokens_per_hour,
+                    settings.max_tokens_per_day,
                     now,
                 ),
             )
@@ -176,6 +182,8 @@ class AgentStorage:
             max_daily_loss_pct=row["max_daily_loss_pct"],
             fast_model=row["fast_model"],
             smart_model=row["smart_model"],
+            max_tokens_per_hour=int(row["max_tokens_per_hour"]),
+            max_tokens_per_day=int(row["max_tokens_per_day"]),
             updated_at=datetime.fromisoformat(row["updated_at"]),
         )
 
@@ -186,7 +194,7 @@ class AgentStorage:
             UPDATE agent_control
             SET mode = ?, kill_switch = ?, max_position_pct = ?,
                 max_spread_pct = ?, min_confidence = ?, max_daily_loss_pct = ?,
-                fast_model = ?, smart_model = ?, updated_at = ?
+                fast_model = ?, smart_model = ?, max_tokens_per_hour = ?, max_tokens_per_day = ?, updated_at = ?
             WHERE id = 1
             """,
             (
@@ -198,6 +206,8 @@ class AgentStorage:
                 state.max_daily_loss_pct,
                 state.fast_model.strip() or settings.fast_model,
                 state.smart_model.strip() or settings.smart_model,
+                max(100, int(state.max_tokens_per_hour)),
+                max(500, int(state.max_tokens_per_day)),
                 now.isoformat(),
             ),
         )
@@ -443,6 +453,19 @@ class AgentStorage:
         )
         await self._conn.commit()
 
+    async def get_llm_usage_last_hour(self) -> int:
+        cutoff = (datetime.now(timezone.utc) - timedelta(hours=1)).isoformat()
+        cur = await self._conn.execute(
+            """
+            SELECT COALESCE(SUM(prompt_tokens + completion_tokens), 0) AS tok
+            FROM llm_usage
+            WHERE created_at >= ? AND tier != 'health'
+            """,
+            (cutoff,),
+        )
+        row = await cur.fetchone()
+        return int(row["tok"] or 0)
+
     async def get_llm_usage_today(self) -> dict:
         today_prefix = datetime.now(timezone.utc).strftime("%Y-%m-%d")
         cur = await self._conn.execute(
@@ -453,14 +476,19 @@ class AgentStorage:
                 SUM(CASE WHEN tier = 'tier2' THEN 1 ELSE 0 END) AS tier2_calls,
                 COALESCE(SUM(prompt_tokens + completion_tokens), 0) AS total_tokens
             FROM llm_usage
-            WHERE created_at LIKE ?
+            WHERE created_at LIKE ? AND tier != 'health'
             """,
             (f"{today_prefix}%",),
         )
         row = await cur.fetchone()
+        tokens_hour = await self.get_llm_usage_last_hour()
+        control = await self.get_control()
         return {
             "calls": int(row["calls"] or 0),
             "tier1_calls": int(row["tier1_calls"] or 0),
             "tier2_calls": int(row["tier2_calls"] or 0),
             "total_tokens": int(row["total_tokens"] or 0),
+            "tokens_last_hour": tokens_hour,
+            "max_tokens_per_hour": control.max_tokens_per_hour,
+            "max_tokens_per_day": control.max_tokens_per_day,
         }

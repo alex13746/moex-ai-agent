@@ -389,6 +389,12 @@
           <label class="field">Макс. спред (%)
             <input id="ctrl-max-spread" type="number" step="0.05" min="0.05" max="5.0" />
           </label>
+          <label class="field">Лимит токенов LLM / час
+            <input id="ctrl-max-tok-hour" type="number" step="100" min="100" max="500000" />
+          </label>
+          <label class="field">Лимит токенов LLM / день
+            <input id="ctrl-max-tok-day" type="number" step="500" min="500" max="2000000" />
+          </label>
         </div>
         <div class="form-grid" style="margin-bottom:16px;">
           <label class="field">Tier-1 модель (фильтр новостей)
@@ -529,9 +535,9 @@
       document.getElementById('kpi-pos').textContent = `${openPos.length} / ${st.tickers.length}`;
       document.getElementById('kpi-streams').textContent = `${st.rss_feeds.length} RSS · ${st.tg_channels.length} TG`;
 
-      const llm = data.llm_stats || { calls: 0, tier1_calls: 0, tier2_calls: 0, total_tokens: 0 };
-      document.getElementById('kpi-llm').textContent = `${llm.calls} вызов.`;
-      document.getElementById('kpi-llm-tokens').textContent = `T1: ${llm.tier1_calls} · T2: ${llm.tier2_calls} · ${fmtNum(llm.total_tokens, 0)} tok`;
+      const llm = data.llm_stats || { calls: 0, tier1_calls: 0, tier2_calls: 0, total_tokens: 0, tokens_last_hour: 0, max_tokens_per_hour: 1500, max_tokens_per_day: 15000 };
+      document.getElementById('kpi-llm').textContent = `${fmtNum(llm.total_tokens, 0)} / ${fmtNum(llm.max_tokens_per_day, 0)} tok`;
+      document.getElementById('kpi-llm-tokens').textContent = `Час: ${fmtNum(llm.tokens_last_hour, 0)}/${fmtNum(llm.max_tokens_per_hour, 0)} · T1:${llm.tier1_calls} T2:${llm.tier2_calls}`;
 
       renderEquitySVG(eq);
 
@@ -588,6 +594,8 @@
         document.getElementById('ctrl-max-spread').value = ctrl.max_spread_pct;
         document.getElementById('ctrl-fast-model').value = ctrl.fast_model;
         document.getElementById('ctrl-smart-model').value = ctrl.smart_model;
+        document.getElementById('ctrl-max-tok-hour').value = ctrl.max_tokens_per_hour || 1500;
+        document.getElementById('ctrl-max-tok-day').value = ctrl.max_tokens_per_day || 15000;
       }
     }
 
@@ -646,6 +654,8 @@
         max_spread_pct: parseFloat(document.getElementById('ctrl-max-spread').value),
         fast_model: document.getElementById('ctrl-fast-model').value.trim(),
         smart_model: document.getElementById('ctrl-smart-model').value.trim(),
+        max_tokens_per_hour: parseInt(document.getElementById('ctrl-max-tok-hour').value, 10) || 1500,
+        max_tokens_per_day: parseInt(document.getElementById('ctrl-max-tok-day').value, 10) || 15000,
       };
       const res = await fetch('/api/control', {
         method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body)

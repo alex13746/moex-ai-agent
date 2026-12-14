@@ -40,6 +40,7 @@ class AgentController:
         self.storage = storage
         self.last_macro: MacroSnapshot = MacroSnapshot()
         self.last_prices: dict[str, float] = {}
+        self._last_decision_ts: dict[str, float] = {}
 
     async def sync_market_once(self) -> tuple[float, float, dict[str, int]]:
         control = await self.storage.get_control()
@@ -76,6 +77,19 @@ class AgentController:
         ticker = ticker.upper().strip()
         control = await self.storage.get_control()
 
+        # В режиме PAUSED или KILL-SWITCH полностью отключаем LLM
+        if control.kill_switch or control.mode == "PAUSED":
+            return {
+                "status": "PAUSED",
+                "message": "Агент на паузе (PAUSED / KILL-SWITCH): запросы к LLM отключены",
+            }
+
+        now_mono = time.monotonic()
+        if not force:
+            last_ts = self._last_decision_ts.get(ticker, 0.0)
+            if (now_mono - last_ts) < settings.decision_cooldown_sec:
+                return {"status": "COOLDOWN", "message": f"Кулдаун Tier-2 для {ticker}"}
+
         snap = await self.moex.fetch_snapshot(self.session, ticker)
         if snap:
             self.engine.update_market(snap)
@@ -92,9 +106,7 @@ class AgentController:
             else 0.0
         )
 
-        if not force and (control.kill_switch or control.mode == "PAUSED"):
-            return {"status": "PAUSED", "message": "Торговля на паузе"}
-
+        self._last_decision_ts[ticker] = now_mono
         decision = await self.analyzer.decide_trade(
             state, self.last_macro, positions.get(ticker, 0), model=control.smart_model
         )

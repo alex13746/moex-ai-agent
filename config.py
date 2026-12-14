@@ -38,7 +38,7 @@ class Settings(BaseSettings):
     db_path: str = "data/agent.db"
     sources_config_path: str = "sources.yaml"
 
-    # Telegram (получить на https://my.telegram.org)
+    # Telegram (публичные каналы работают через t.me/s/ без ключей)
     tg_api_id: int | None = None
     tg_api_hash: str | None = None
     tg_session_name: str = "data/moex_agent_session"
@@ -54,11 +54,20 @@ class Settings(BaseSettings):
     min_confidence: float = 0.65
     max_daily_loss_pct: float = 0.03
 
+    # Жёсткий бюджет токенов LLM (экономия ~100x)
+    max_tokens_per_hour: int = 1500
+    max_tokens_per_day: int = 15000
+    decision_cooldown_sec: int = 1800
+    tier1_batch_max_items: int = 10
+    tier1_batch_wait_sec: int = 20
+    tier2_min_impact: float = 0.65
+    tier2_macro_min_impact: float = 0.85
+
     # Интервалы опроса (сек)
-    market_poll_sec: int = 60
-    rss_poll_sec: int = 90
-    tg_poll_sec: int = 60
-    x_poll_sec: int = 180
+    market_poll_sec: int = 300
+    rss_poll_sec: int = 600
+    tg_poll_sec: int = 300
+    x_poll_sec: int = 600
 
     @field_validator("tg_api_id", "tg_api_hash", "x_bearer_token", mode="before")
     @classmethod

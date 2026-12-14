@@ -2,6 +2,7 @@ import asyncio
 import hashlib
 import re
 from html.parser import HTMLParser
+from collections.abc import Awaitable, Callable
 from pathlib import Path
 import aiohttp
 from collectors.moex import BROWSER_HEADERS
@@ -66,8 +67,13 @@ class TelegramCollector:
 
     WEB_URL = "https://t.me/s/{channel}"
 
-    def __init__(self, router: StreamRouter):
+    def __init__(
+        self,
+        router: StreamRouter,
+        is_paused: Callable[[], Awaitable[bool]] | None = None,
+    ):
         self.router = router
+        self.is_paused = is_paused
         self._seen: set[str] = set()
         self._initialized_channels: set[str] = set()
 
@@ -98,8 +104,13 @@ class TelegramCollector:
     ) -> None:
         print("[TG-WEB] Запущен сбор публичных каналов через t.me/s/ (без TG_API_ID)")
         while True:
+            if self.is_paused and await self.is_paused():
+                await asyncio.sleep(5)
+                continue
             channels = self.router.get_active_tg_channels()
             for channel in channels:
+                if self.is_paused and await self.is_paused():
+                    break
                 try:
                     posts = await self.fetch_channel_posts(session, channel)
                 except Exception:
@@ -108,11 +119,12 @@ class TelegramCollector:
                 if not posts:
                     continue
 
-                # При первом опросе канала берём только 3 самых свежих поста, чтобы не тратить LLM на архив
+                # При первом опросе запоминаем архив канала, чтобы не сжигать токены на старых постах
                 if channel not in self._initialized_channels:
-                    for old_id, _ in posts[:-3]:
+                    for old_id, _ in posts:
                         self._seen.add(old_id)
                     self._initialized_channels.add(channel)
+                    continue
 
                 source = f"tg:@{channel}"
                 trust_tier = self.router.get_trust_tier(source)
@@ -133,7 +145,7 @@ class TelegramCollector:
                             source=source,
                             trust_tier=trust_tier,
                             title=text.splitlines()[0][:140],
-                            text=text[:2000],
+                            text=text[:250],
                             candidate_tickers=tickers,
                             is_macro_candidate=is_macro,
                         )
@@ -154,6 +166,8 @@ class TelegramCollector:
 
         @client.on(events.NewMessage(chats=channels))
         async def handler(event):
+            if self.is_paused and await self.is_paused():
+                return
             text = (event.raw_text or "").strip()
             chat = await event.get_chat()
             channel_name = getattr(chat, "username", None) or str(event.chat_id)
@@ -170,7 +184,7 @@ class TelegramCollector:
                     source=source,
                     trust_tier=self.router.get_trust_tier(source),
                     title=text.splitlines()[0][:140],
-                    text=text[:2000],
+                    text=text[:250],
                     candidate_tickers=tickers,
                     is_macro_candidate=is_macro,
                 )

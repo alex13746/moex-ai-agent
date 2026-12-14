@@ -7,8 +7,16 @@ from core.storage import AgentStorage
 from models import MacroSnapshot, NewsSignal, RawEvent, TickerDynamicState, TradeDecision
 
 
+class LLMPausedError(RuntimeError):
+    pass
+
+
+class LLMBudgetExceededError(RuntimeError):
+    pass
+
+
 class LLMAnalyzer:
-    """Двухконтурный LLM-анализатор, подключённый через AITUNNEL (https://api.aitunnel.ru/v1/)."""
+    """Двухконтурный LLM-анализатор (AITUNNEL) с жёсткой паузой, батчингом и лимитом токенов."""
 
     def __init__(self, storage: AgentStorage | None = None):
         self.storage = storage
@@ -16,25 +24,67 @@ class LLMAnalyzer:
             api_key=settings.llm_api_key or "not-set",
             base_url=settings.llm_base_url,
         )
+        self._last_budget_log: float = 0.0
 
     @staticmethod
     def _extract_json(raw: str) -> str:
         text = (raw or "").strip()
-        fenced = re.search(r"```(?:json)?\s*(\{.*?\})\s*```", text, flags=re.DOTALL)
+        fenced = re.search(r"```(?:json)?\s*([\{\[].*?[\}\]])\s*```", text, flags=re.DOTALL)
         if fenced:
             return fenced.group(1)
-        start = text.find("{")
-        end = text.rfind("}")
-        if start != -1 and end != -1 and end > start:
-            return text[start : end + 1]
+        obj_start, obj_end = text.find("{"), text.rfind("}")
+        arr_start, arr_end = text.find("["), text.rfind("]")
+        if arr_start != -1 and (obj_start == -1 or arr_start < obj_start) and arr_end > arr_start:
+            return text[arr_start : arr_end + 1]
+        if obj_start != -1 and obj_end > obj_start:
+            return text[obj_start : obj_end + 1]
         return text
 
+    async def _check_guard(self, tier: str) -> None:
+        if tier == "health" or not self.storage:
+            return
+        control = await self.storage.get_control()
+        if control.kill_switch or control.mode == "PAUSED":
+            raise LLMPausedError("Агент на паузе или включён KILL-SWITCH: запросы к LLM остановлены")
+
+        usage = await self.storage.get_llm_usage_today()
+        if usage["tokens_last_hour"] >= control.max_tokens_per_hour:
+            now = time.monotonic()
+            if now - self._last_budget_log > 300:
+                print(
+                    f"[LLM BUDGET] Часовой лимит токенов исчерпан "
+                    f"({usage['tokens_last_hour']}/{control.max_tokens_per_hour})"
+                )
+                self._last_budget_log = now
+            raise LLMBudgetExceededError(
+                f"Исчерпан часовой лимит токенов ({usage['tokens_last_hour']}/{control.max_tokens_per_hour})"
+            )
+        if usage["total_tokens"] >= control.max_tokens_per_day:
+            now = time.monotonic()
+            if now - self._last_budget_log > 300:
+                print(
+                    f"[LLM BUDGET] Дневной лимит токенов исчерпан "
+                    f"({usage['total_tokens']}/{control.max_tokens_per_day})"
+                )
+                self._last_budget_log = now
+            raise LLMBudgetExceededError(
+                f"Исчерпан дневной лимит токенов ({usage['total_tokens']}/{control.max_tokens_per_day})"
+            )
+
     async def _complete_json(
-        self, model: str, prompt: str, temperature: float, tier: str = "tier1"
+        self,
+        model: str,
+        prompt: str,
+        temperature: float,
+        tier: str = "tier1",
+        max_tokens: int = 260,
     ) -> str:
+        await self._check_guard(tier)
+
         kwargs = {
             "model": model,
             "messages": [{"role": "user", "content": prompt}],
+            "max_tokens": max_tokens,
         }
         lowered = model.lower()
         if "reasoner" not in lowered and "o1" not in lowered and "o3" not in lowered:
@@ -66,56 +116,89 @@ class LLMAnalyzer:
         except Exception:
             return []
 
+    async def score_events_batch(
+        self,
+        events: list[RawEvent],
+        active_tickers: list[str],
+        model: str | None = None,
+    ) -> list[NewsSignal]:
+        """Оценивает пачку до 10 новостей ОДНИМ компактным запросом к Tier-1 LLM."""
+        if not settings.llm_api_key or not events:
+            return []
+
+        chosen_model = model or settings.fast_model
+        lines = []
+        for idx, ev in enumerate(events):
+            title = (ev.title or "").replace("\n", " ").strip()[:110]
+            snippet = (ev.text or "").replace("\n", " ").strip()[:130]
+            if snippet.startswith(title[:40]):
+                body = snippet
+            else:
+                body = f"{title}. {snippet}" if snippet else title
+            cand = ",".join(ev.candidate_tickers) if ev.candidate_tickers else "MACRO"
+            lines.append(f"{idx}|[{ev.source}|{cand}] {body[:170]}")
+
+        prompt = (
+            f"Аналитик MOEX. Активные тикеры: {','.join(active_tickers)}.\n"
+            "Оцени новости. Пропусти шум/бытовые/слабые (imp<0.35).\n"
+            "Новости:\n" + "\n".join(lines) + "\n"
+            'Верни СТРОГО JSON-массив только значимых: '
+            '[{"i":int,"s":"суть <=12 слов","t":["SBER"],"m":false,"sent":-1..1,"imp":0.35..1,"hl":120}] '
+            "или [] если всё шум."
+        )
+
+        try:
+            raw_json = await self._complete_json(
+                chosen_model, prompt, temperature=0.1, tier="tier1", max_tokens=280
+            )
+            items = json.loads(raw_json)
+            if isinstance(items, dict):
+                items = items.get("items") or items.get("signals") or [items]
+            if not isinstance(items, list):
+                return []
+
+            signals: list[NewsSignal] = []
+            for item in items:
+                if not isinstance(item, dict):
+                    continue
+                idx = int(item.get("i", -1))
+                if idx < 0 or idx >= len(events):
+                    continue
+                imp = float(item.get("imp", item.get("impact", 0.0)))
+                if imp < 0.35:
+                    continue
+                ev = events[idx]
+                raw_tickers = item.get("t", item.get("tickers", [])) or []
+                valid_tickers = [t for t in raw_tickers if t in active_tickers]
+                is_macro = bool(item.get("m", item.get("is_macro", False)))
+                if not valid_tickers and not is_macro:
+                    continue
+                signals.append(
+                    NewsSignal(
+                        uid=ev.uid,
+                        source=ev.source,
+                        trust_tier=ev.trust_tier,
+                        summary=str(item.get("s", item.get("summary", ev.title[:100]))),
+                        tickers=valid_tickers,
+                        is_macro=is_macro,
+                        sentiment=max(-1.0, min(1.0, float(item.get("sent", item.get("sentiment", 0.0))))),
+                        impact=max(0.0, min(1.0, imp)),
+                        half_life_minutes=max(15, min(10080, int(item.get("hl", item.get("half_life_minutes", 120))))),
+                        published_at=ev.published_at,
+                    )
+                )
+            return signals
+        except (LLMPausedError, LLMBudgetExceededError):
+            return []
+        except Exception as e:
+            print(f"[LLM Tier-1 Batch Error] {e}")
+            return []
+
     async def score_event(
         self, event: RawEvent, active_tickers: list[str], model: str | None = None
     ) -> NewsSignal | None:
-        if not settings.llm_api_key:
-            return None
-
-        chosen_model = model or settings.fast_model
-        prompt = f"""Ты аналитик российского фондового рынка (Мосбиржа / MOEX).
-Оцени новость.
-Источник: {event.source} (уровень доверия: {event.trust_tier})
-Предполагаемые тикеры: {event.candidate_tickers}
-Заголовок: {event.title}
-Текст: {event.text}
-Активные тикеры в портфеле: {active_tickers}
-
-Учитывай уровень доверия: official_disclosure и official_issuer имеют максимальный вес;
-telegram_aggregator без подтверждения оценивай осторожнее (меньше impact).
-
-Верни СТРОГО JSON (без пояснений вокруг):
-{{
-  "summary": "краткая суть в 1 предложении на русском",
-  "tickers": ["список реально затронутых тикеров из активных, или []"],
-  "is_macro": true/false,
-  "sentiment": float от -1.0 (сильный негатив) до 1.0 (сильный позитив),
-  "impact": float от 0.0 (шум/кликбейт) до 1.0 (критически важно: дивиденды, отчёт, санкции, M&A),
-  "half_life_minutes": int (15-60 для слухов, 180-720 для отчётов, 1440-4320 для ставки ЦБ/санкций)
-}}"""
-
-        try:
-            raw_json = await self._complete_json(chosen_model, prompt, temperature=0.1, tier="tier1")
-            data = json.loads(raw_json)
-            if float(data.get("impact", 0.0)) < 0.15:
-                return None
-
-            valid_tickers = [t for t in data.get("tickers", []) if t in active_tickers]
-            return NewsSignal(
-                uid=event.uid,
-                source=event.source,
-                trust_tier=event.trust_tier,
-                summary=data["summary"],
-                tickers=valid_tickers,
-                is_macro=bool(data.get("is_macro", False)),
-                sentiment=max(-1.0, min(1.0, float(data["sentiment"]))),
-                impact=max(0.0, min(1.0, float(data["impact"]))),
-                half_life_minutes=max(15, min(10080, int(data.get("half_life_minutes", 120)))),
-                published_at=event.published_at,
-            )
-        except Exception as e:
-            print(f"[LLM Tier-1 Error] {e}")
-            return None
+        res = await self.score_events_batch([event], active_tickers, model=model)
+        return res[0] if res else None
 
     async def decide_trade(
         self,
@@ -136,48 +219,34 @@ telegram_aggregator без подтверждения оценивай осто�
         chosen_model = model or settings.smart_model
         snap = state.last_snapshot
         recent_news = [
-            f"- [{s.source} | {s.trust_tier}] (sent={s.sentiment:+.2f}, imp={s.impact:.2f}): {s.summary}"
-            for s in state.active_signals[-8:]
+            f"- ({s.sentiment:+.1f}/{s.impact:.1f}) {s.summary[:90]}"
+            for s in state.active_signals[-4:]
         ]
 
-        prompt = f"""Ты риск-ориентированный портфельный управляющий на Мосбирже (MOEX).
-Проанализируй динамическую картину по бумаге {state.ticker} и прими решение.
-
-1. Рыночные данные по {state.ticker}:
-- Цена: {snap.price:.2f} ₽ (изменение за день: {snap.change_pct:+.2f}%)
-- Спред bid/offer: {snap.spread_pct:.3f}%
-- 10m RSI(14): {snap.rsi_14} (выше 70 — перекупленность, ниже 30 — перепроданность)
-- Аномалия объёма свечи: x{snap.volume_anomaly} от среднего
-- Текущая позиция в портфеле: {current_qty} шт.
-
-2. Макрофон рынка РФ:
-- Индекс IMOEX: {macro.imoex_value} ({macro.imoex_change_pct:+.2f}%)
-- CNY/RUB: {macro.cny_rub} ({macro.cny_change_pct:+.2f}%)
-- Волатильность RVI: {macro.rvi_index}
-- Интегральный макро-сентимент: {state.macro_score:+.3f}
-
-3. Новостной фон по тикеру (интегральный скор с затуханием: {state.news_score:+.3f}):
-{chr(10).join(recent_news) if recent_news else "Нет активных свежих новостей"}
-
-Правила:
-- Не покупай на перегретом RSI > 75 без экстремального фундаментального катализатора.
-- Если есть позиция и вышел сильный негатив — фиксируй/продавай (SELL).
-- При противоречивых сигналах выбирай HOLD.
-
-Верни СТРОГО JSON (без пояснений вокруг):
-{{
-  "ticker": "{state.ticker}",
-  "action": "BUY" | "SELL" | "HOLD",
-  "confidence": float 0.0..1.0,
-  "target_position_pct": float 0.0..0.15,
-  "stop_loss_pct": float,
-  "take_profit_pct": float,
-  "reasoning": "чёткое обоснование в 2-3 предложениях"
-}}"""
+        prompt = (
+            f"Управляющий MOEX. Тикер {state.ticker}: цена {snap.price:.2f} ({snap.change_pct:+.1f}%), "
+            f"спред {snap.spread_pct:.2f}%, RSI {snap.rsi_14}, об. x{snap.volume_anomaly}, поз. {current_qty} шт.\n"
+            f"Макро: IMOEX {macro.imoex_value} ({macro.imoex_change_pct:+.1f}%), "
+            f"CNY {macro.cny_rub}, RVI {macro.rvi_index}, mScore {state.macro_score:+.2f}, nScore {state.news_score:+.2f}.\n"
+            f"Новости:\n" + ("\n".join(recent_news) if recent_news else "нет") + "\n"
+            "Не покупай при RSI>75. При сомнениях HOLD.\n"
+            f'СТРОГО JSON: {{"ticker":"{state.ticker}","action":"BUY|SELL|HOLD","confidence":0..1,'
+            '"target_position_pct":0..0.15,"stop_loss_pct":0.03,"take_profit_pct":0.06,"reasoning":"<=20 слов"}'
+        )
 
         try:
-            raw_json = await self._complete_json(chosen_model, prompt, temperature=0.2, tier="tier2")
+            raw_json = await self._complete_json(
+                chosen_model, prompt, temperature=0.2, tier="tier2", max_tokens=220
+            )
             return TradeDecision.model_validate_json(raw_json)
+        except (LLMPausedError, LLMBudgetExceededError) as e:
+            return TradeDecision(
+                ticker=state.ticker,
+                action="HOLD",
+                confidence=0.0,
+                target_position_pct=0.0,
+                reasoning=str(e),
+            )
         except Exception as e:
             return TradeDecision(
                 ticker=state.ticker,

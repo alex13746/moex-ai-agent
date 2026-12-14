@@ -22,6 +22,8 @@ class AgentControlState(BaseModel):
     max_daily_loss_pct: float = 0.03
     fast_model: str = "deepseek-v4-flash"
     smart_model: str = "deepseek-v4-pro"
+    max_tokens_per_hour: int = 1500
+    max_tokens_per_day: int = 15000
     updated_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
 
 
