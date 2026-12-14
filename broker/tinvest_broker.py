@@ -70,6 +70,26 @@ class TInvestBroker(BaseBroker):
                 raise RuntimeError(f"T-Invest API {resp.status} ({service}/{method}): {data}")
             return data
 
+    async def ensure_instrument(self, ticker: str) -> None:
+        if ticker in self._instruments:
+            return
+        try:
+            res = await self._post(
+                "InstrumentsService",
+                "ShareBy",
+                {"idType": "INSTRUMENT_ID_TYPE_TICKER", "classCode": "TQBR", "id": ticker},
+            )
+            inst = res["instrument"]
+            self._instruments[ticker] = InstrumentMeta(
+                ticker=ticker,
+                uid=inst["uid"],
+                lot=int(inst["lot"]),
+                min_price_increment=self._from_quotation(inst.get("minPriceIncrement"))
+                or Decimal("0.01"),
+            )
+        except Exception as e:
+            print(f"[T-INVEST] Не удалось загрузить метаданные для {ticker}: {e}")
+
     async def initialize(self, watchlist: list[str]) -> None:
         if not settings.tinvest_token:
             raise RuntimeError("Не задан TINVEST_TOKEN в .env")
@@ -100,22 +120,7 @@ class TInvestBroker(BaseBroker):
                 raise RuntimeError("Не найдено брокерских счетов. Укажите TINVEST_ACCOUNT_ID в .env")
 
         for ticker in watchlist:
-            try:
-                res = await self._post(
-                    "InstrumentsService",
-                    "ShareBy",
-                    {"idType": "INSTRUMENT_ID_TYPE_TICKER", "classCode": "TQBR", "id": ticker},
-                )
-                inst = res["instrument"]
-                self._instruments[ticker] = InstrumentMeta(
-                    ticker=ticker,
-                    uid=inst["uid"],
-                    lot=int(inst["lot"]),
-                    min_price_increment=self._from_quotation(inst.get("minPriceIncrement"))
-                    or Decimal("0.01"),
-                )
-            except Exception as e:
-                print(f"[T-INVEST] Не удалось загрузить метаданные для {ticker}: {e}")
+            await self.ensure_instrument(ticker)
 
         equity, _ = await self.get_portfolio_summary()
         if equity > 0:
@@ -188,6 +193,7 @@ class TInvestBroker(BaseBroker):
         take_profit_pct: float = 0.06,
         prices: dict[str, float] | None = None,
     ) -> str:
+        await self.ensure_instrument(ticker)
         meta = self._instruments.get(ticker)
         if not meta:
             return f"Метаданные по {ticker} не загружены"

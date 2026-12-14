@@ -10,22 +10,26 @@ class DynamicStateEngine:
         }
         self.macro_signals: list[NewsSignal] = []
 
+    def ensure_ticker(self, ticker: str) -> TickerDynamicState:
+        if ticker not in self.states:
+            self.states[ticker] = TickerDynamicState(ticker=ticker)
+        return self.states[ticker]
+
     def update_market(self, snapshot: MarketSnapshot) -> None:
-        state = self.states[snapshot.ticker]
+        state = self.ensure_ticker(snapshot.ticker)
         state.last_snapshot = snapshot
         state.price_momentum = snapshot.change_pct
         state.updated_at = datetime.now(timezone.utc)
 
     def add_signal(self, signal: NewsSignal) -> set[str]:
-        """Добавляет сигнал и возвращает тикеры, чья картина обновилась."""
         affected: set[str] = set()
         if signal.is_macro:
             self.macro_signals.append(signal)
             affected.update(self.states.keys())
         for ticker in signal.tickers:
-            if ticker in self.states:
-                self.states[ticker].active_signals.append(signal)
-                affected.add(ticker)
+            state = self.ensure_ticker(ticker)
+            state.active_signals.append(signal)
+            affected.add(ticker)
         return affected
 
     @staticmethod
@@ -51,7 +55,7 @@ class DynamicStateEngine:
     def recompute(self, ticker: str) -> TickerDynamicState:
         now = datetime.now(timezone.utc)
         macro_score, self.macro_signals = self._calc_decayed_score(self.macro_signals, now)
-        state = self.states[ticker]
+        state = self.ensure_ticker(ticker)
         state.news_score, state.active_signals = self._calc_decayed_score(state.active_signals, now)
         state.macro_score = macro_score
         state.updated_at = now

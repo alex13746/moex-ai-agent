@@ -2,6 +2,10 @@ from datetime import datetime, timedelta, timezone
 import aiohttp
 from models import MacroSnapshot, MarketSnapshot
 
+BROWSER_HEADERS = {
+    "User-Agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/126.0 Safari/537.36"
+}
+
 
 class MoexCollector:
     SHARES_URL = "https://iss.moex.com/iss/engines/stock/markets/shares/boards/TQBR/securities"
@@ -28,7 +32,9 @@ class MoexCollector:
         from_date = (datetime.now(timezone.utc) - timedelta(days=2)).strftime("%Y-%m-%d")
         url = f"{self.SHARES_URL}/{ticker}/candles.json?interval=10&from={from_date}&iss.meta=off"
         try:
-            async with session.get(url, timeout=aiohttp.ClientTimeout(total=10)) as resp:
+            async with session.get(
+                url, headers=BROWSER_HEADERS, timeout=aiohttp.ClientTimeout(total=10)
+            ) as resp:
                 if resp.status != 200:
                     return None, 1.0
                 payload = await resp.json()
@@ -55,7 +61,9 @@ class MoexCollector:
     ) -> MarketSnapshot | None:
         url = f"{self.SHARES_URL}/{ticker}.json?iss.meta=off&iss.only=marketdata"
         try:
-            async with session.get(url, timeout=aiohttp.ClientTimeout(total=10)) as resp:
+            async with session.get(
+                url, headers=BROWSER_HEADERS, timeout=aiohttp.ClientTimeout(total=10)
+            ) as resp:
                 if resp.status != 200:
                     return None
                 payload = await resp.json()
@@ -91,6 +99,7 @@ class MoexCollector:
             try:
                 async with session.get(
                     f"{url}?iss.meta=off&iss.only=marketdata",
+                    headers=BROWSER_HEADERS,
                     timeout=aiohttp.ClientTimeout(total=10),
                 ) as resp:
                     if resp.status != 200:

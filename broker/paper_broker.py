@@ -11,6 +11,9 @@ class PaperBroker(BaseBroker):
     async def initialize(self, watchlist: list[str]) -> None:
         print(f"[PAPER] Виртуальный брокер готов | Капитал: {self.cash:,.2f} ₽ | Тикеры: {watchlist}")
 
+    async def ensure_instrument(self, ticker: str) -> None:
+        return None
+
     async def get_portfolio_summary(
         self, prices: dict[str, float] | None = None
     ) -> tuple[float, dict[str, int]]:

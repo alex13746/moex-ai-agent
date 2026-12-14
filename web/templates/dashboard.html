@@ -1,0 +1,814 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>MOEX AI Terminal</title>
+  <style>
+    :root {
+      --bg: #070b14;
+      --bg-elev: #0e1525;
+      --bg-card: #121b2e;
+      --bg-hover: #18243d;
+      --border: #1e2c47;
+      --text: #e6edf7;
+      --muted: #8b9bb8;
+      --accent: #6366f1;
+      --accent-soft: rgba(99, 102, 241, 0.16);
+      --green: #10b981;
+      --green-soft: rgba(16, 185, 129, 0.15);
+      --red: #f43f5e;
+      --red-soft: rgba(244, 63, 94, 0.16);
+      --amber: #f59e0b;
+      --amber-soft: rgba(245, 158, 11, 0.15);
+      --radius: 14px;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      background: radial-gradient(circle at top right, #111b33 0%, var(--bg) 52%);
+      color: var(--text);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, Roboto, sans-serif;
+      min-height: 100vh;
+      line-height: 1.45;
+    }
+    .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-variant-numeric: tabular-nums; }
+    .container { max-width: 1320px; margin: 0 auto; padding: 18px 16px 48px; }
+
+    /* Header */
+    .topbar {
+      display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
+      gap: 14px; padding: 14px 18px; border-radius: var(--radius);
+      background: rgba(18, 27, 46, 0.82); backdrop-filter: blur(12px);
+      border: 1px solid var(--border); margin-bottom: 18px;
+    }
+    .brand { display: flex; align-items: center; gap: 12px; }
+    .pulse-dot {
+      width: 11px; height: 11px; border-radius: 50%; background: var(--green);
+      box-shadow: 0 0 0 4px var(--green-soft);
+    }
+    .pulse-dot.paused { background: var(--amber); box-shadow: 0 0 0 4px var(--amber-soft); }
+    .pulse-dot.killed { background: var(--red); box-shadow: 0 0 0 4px var(--red-soft); }
+    .brand h1 { font-size: 18px; font-weight: 700; letter-spacing: -0.02em; }
+    .brand-sub { font-size: 12px; color: var(--muted); }
+    .topbar-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+
+    /* Buttons & Badges */
+    .btn {
+      border: 1px solid var(--border); background: var(--bg-elev); color: var(--text);
+      padding: 8px 13px; border-radius: 10px; font-size: 13px; font-weight: 600;
+      cursor: pointer; transition: all .15s ease; display: inline-flex; align-items: center; gap: 6px;
+    }
+    .btn:hover { background: var(--bg-hover); border-color: #32466e; }
+    .btn:disabled { opacity: .5; cursor: not-allowed; }
+    .btn-primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+    .btn-primary:hover { background: #5255e5; }
+    .btn-danger { background: var(--red-soft); border-color: rgba(244,63,94,.45); color: #fda4af; }
+    .btn-danger:hover { background: var(--red); color: #fff; }
+    .btn-danger.active { background: var(--red); color: #fff; box-shadow: 0 0 18px rgba(244,63,94,.45); }
+    .btn-success { background: var(--green-soft); border-color: rgba(16,185,129,.4); color: #6ee7b7; }
+    .btn-success:hover { background: var(--green); color: #052e22; }
+    .btn-xs { padding: 5px 9px; font-size: 11px; border-radius: 7px; }
+
+    .badge {
+      display: inline-flex; align-items: center; padding: 3px 9px; border-radius: 999px;
+      font-size: 11px; font-weight: 700; letter-spacing: .02em; background: var(--bg-elev);
+      border: 1px solid var(--border); color: var(--muted);
+    }
+    .badge.green { background: var(--green-soft); color: #6ee7b7; border-color: rgba(16,185,129,.35); }
+    .badge.red { background: var(--red-soft); color: #fda4af; border-color: rgba(244,63,94,.35); }
+    .badge.amber { background: var(--amber-soft); color: #fcd34d; border-color: rgba(245,158,11,.35); }
+    .badge.indigo { background: var(--accent-soft); color: #a5b4fc; border-color: rgba(99,102,241,.4); }
+
+    /* KPI Grid */
+    .kpi-grid {
+      display: grid; grid-template-columns: repeat(auto-fit, minmax(185px, 1fr));
+      gap: 12px; margin-bottom: 18px;
+    }
+    .kpi-card {
+      background: var(--bg-card); border: 1px solid var(--border); border-radius: var(--radius);
+      padding: 14px 16px;
+    }
+    .kpi-label { font-size: 11px; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); }
+    .kpi-val { font-size: 20px; font-weight: 700; margin-top: 4px; }
+    .kpi-sub { font-size: 12px; color: var(--muted); margin-top: 2px; }
+
+    /* Tabs */
+    .tabs {
+      display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 18px;
+      border-bottom: 1px solid var(--border); padding-bottom: 10px;
+    }
+    .tab {
+      background: transparent; border: 1px solid transparent; color: var(--muted);
+      padding: 8px 14px; border-radius: 10px; font-size: 13px; font-weight: 600; cursor: pointer;
+    }
+    .tab:hover { color: var(--text); background: var(--bg-elev); }
+    .tab.active { background: var(--accent-soft); color: #c7d2fe; border-color: rgba(99,102,241,.45); }
+
+    /* Cards & Layout */
+    .grid-2 { display: grid; grid-template-columns: 2fr 1fr; gap: 16px; }
+    .grid-equal { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+    @media (max-width: 960px) { .grid-2, .grid-equal { grid-template-columns: 1fr; } }
+    .card {
+      background: var(--bg-card); border: 1px solid var(--border);
+      border-radius: var(--radius); padding: 18px;
+    }
+    .card-header {
+      display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center;
+      gap: 10px; margin-bottom: 14px;
+    }
+    .card-title { font-size: 15px; font-weight: 700; }
+
+    /* Table */
+    .table-wrap { overflow-x: auto; }
+    table { width: 100%; border-collapse: collapse; font-size: 13px; }
+    th {
+      text-align: left; font-size: 11px; text-transform: uppercase; letter-spacing: .04em;
+      color: var(--muted); padding: 10px 12px; border-bottom: 1px solid var(--border); white-space: nowrap;
+    }
+    td { padding: 11px 12px; border-bottom: 1px solid rgba(30,44,71,.65); white-space: nowrap; }
+    tr:hover td { background: rgba(24,36,61,.5); }
+
+    /* Mini Bars */
+    .bar-track { width: 64px; height: 6px; background: #1e293b; border-radius: 99px; overflow: hidden; display: inline-block; vertical-align: middle; margin-left: 6px; }
+    .bar-fill { height: 100%; border-radius: 99px; }
+
+    /* Forms */
+    .form-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 12px; }
+    label.field { display: flex; flex-direction: column; gap: 5px; font-size: 12px; color: var(--muted); }
+    input[type="text"], input[type="number"], select {
+      background: var(--bg-elev); border: 1px solid var(--border); color: var(--text);
+      padding: 9px 11px; border-radius: 9px; font-size: 13px; outline: none; width: 100%;
+    }
+    input:focus, select:focus { border-color: var(--accent); }
+
+    /* Feed items */
+    .feed-list { display: flex; flex-direction: column; gap: 10px; max-height: 580px; overflow-y: auto; padding-right: 4px; }
+    .feed-item {
+      background: var(--bg-elev); border: 1px solid var(--border); border-radius: 11px;
+      padding: 12px 14px; font-size: 12.5px;
+    }
+    .feed-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 6px; flex-wrap: wrap; }
+    .pos-green { color: var(--green); }
+    .neg-red { color: var(--red); }
+    .warn-amber { color: var(--amber); }
+    .muted { color: var(--muted); }
+    .hidden { display: none !important; }
+
+    /* Chart SVG container */
+    .chart-box { width: 100%; height: 250px; position: relative; }
+
+    /* Toast */
+    #toast {
+      position: fixed; bottom: 20px; right: 20px; z-index: 999;
+      background: #1e293b; border: 1px solid var(--accent); color: #fff;
+      padding: 11px 16px; border-radius: 11px; font-size: 13px; font-weight: 500;
+      box-shadow: 0 10px 30px rgba(0,0,0,.45); opacity: 0; pointer-events: none; transition: opacity .2s;
+    }
+    #toast.show { opacity: 1; }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <!-- Top Command Bar -->
+    <header class="topbar">
+      <div class="brand">
+        <span id="status-dot" class="pulse-dot paused"></span>
+        <div>
+          <h1>MOEX AI Terminal <span class="badge indigo" style="margin-left:6px;">AITunnel</span></h1>
+          <div id="header-meta" class="brand-sub">Подключение к серверу...</div>
+        </div>
+      </div>
+      <div class="topbar-actions">
+        <span id="mode-badge" class="badge">MODE: —</span>
+        <button id="pause-btn" class="btn" onclick="togglePause()">Пауза / Старт</button>
+        <button class="btn" onclick="syncNow(this)">Обновить MOEX</button>
+        <button id="kill-btn" class="btn btn-danger" onclick="toggleKillSwitch()">KILL-SWITCH</button>
+      </div>
+    </header>
+
+    <!-- KPI Strip -->
+    <section class="kpi-grid">
+      <div class="kpi-card">
+        <div class="kpi-label">Капитал портфеля</div>
+        <div id="kpi-equity" class="kpi-val mono">—</div>
+        <div id="kpi-pnl" class="kpi-sub mono">Дневной PnL: —</div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-label">Индекс IMOEX</div>
+        <div id="kpi-imoex" class="kpi-val mono">—</div>
+        <div id="kpi-imoex-chg" class="kpi-sub mono">—</div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-label">Курс CNY / RUB</div>
+        <div id="kpi-cny" class="kpi-val mono">—</div>
+        <div id="kpi-cny-chg" class="kpi-sub mono">—</div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-label">Волатильность RVI</div>
+        <div id="kpi-rvi" class="kpi-val mono">—</div>
+        <div class="kpi-sub">Индекс страха MOEX</div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-label">Портфель / Потоки</div>
+        <div id="kpi-pos" class="kpi-val mono">—</div>
+        <div id="kpi-streams" class="kpi-sub">—</div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-label">LLM AITunnel сегодня</div>
+        <div id="kpi-llm" class="kpi-val mono">—</div>
+        <div id="kpi-llm-tokens" class="kpi-sub mono">—</div>
+      </div>
+    </section>
+
+    <!-- Navigation -->
+    <nav class="tabs">
+      <button id="tab-overview" class="tab active" onclick="switchTab('overview')">Обзор и позиции</button>
+      <button id="tab-radar" class="tab" onclick="switchTab('radar')">Радар рынка</button>
+      <button id="tab-audit" class="tab" onclick="switchTab('audit')">Журнал LLM и новости</button>
+      <button id="tab-streams" class="tab" onclick="switchTab('streams')">Бумаги и потоки</button>
+      <button id="tab-settings" class="tab" onclick="switchTab('settings')">Настройки и диагностика</button>
+    </nav>
+
+    <!-- TAB 1: OVERVIEW -->
+    <section id="view-overview" class="grid-2">
+      <div class="card">
+        <div class="card-header">
+          <div class="card-title">Кривая капитала (₽)</div>
+          <span id="chart-range" class="badge mono">Ожидание точек...</span>
+        </div>
+        <div class="chart-box" id="equity-chart-box"></div>
+      </div>
+
+      <div class="card">
+        <div class="card-header">
+          <div class="card-title">Открытые позиции</div>
+          <span id="open-pos-count" class="badge">0</span>
+        </div>
+        <div id="positions-list" class="feed-list"></div>
+      </div>
+    </section>
+
+    <!-- TAB 2: MARKET RADAR -->
+    <section id="view-radar" class="card hidden">
+      <div class="card-header">
+        <div>
+          <div class="card-title">Динамическая картина по бумагам</div>
+          <div class="brand-sub">Нажмите «Анализ» для принудительного вызова Tier-2 LLM или «Купить/Продать» для ручного ордера</div>
+        </div>
+        <button class="btn btn-xs" onclick="syncNow(this)">Обновить котировки</button>
+      </div>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Тикер</th>
+              <th>Цена (₽)</th>
+              <th>Изм. %</th>
+              <th>10m RSI</th>
+              <th>Объём</th>
+              <th>Спред</th>
+              <th>News Score</th>
+              <th>Macro</th>
+              <th>Позиция</th>
+              <th>Управление</th>
+            </tr>
+          </thead>
+          <tbody id="radar-tbody"></tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- TAB 3: AUDIT & SIGNALS -->
+    <section id="view-audit" class="hidden">
+      <div class="card" style="margin-bottom:14px; padding:12px 16px;">
+        <div class="form-grid">
+          <label class="field">Фильтр по тикеру
+            <input id="filter-ticker" type="text" placeholder="Все (напр. SBER)" oninput="renderAudit()" />
+          </label>
+          <label class="field">Статус решения
+            <select id="filter-status" onchange="renderAudit()">
+              <option value="ALL">Все статусы</option>
+              <option value="EXEC">Только исполненные (EXEC)</option>
+              <option value="SKIP">Отклонённые / HOLD (SKIP)</option>
+            </select>
+          </label>
+          <div style="display:flex; align-items:flex-end;">
+            <button class="btn" onclick="loadAudit()">Обновить журнал</button>
+          </div>
+        </div>
+      </div>
+      <div class="grid-equal">
+        <div class="card">
+          <div class="card-header">
+            <div class="card-title">Решения Tier-2 LLM и ручные сделки</div>
+            <span id="decisions-count" class="badge">0</span>
+          </div>
+          <div id="decisions-list" class="feed-list"></div>
+        </div>
+        <div class="card">
+          <div class="card-header">
+            <div class="card-title">Отфильтрованные сигналы Tier-1</div>
+            <span id="signals-count" class="badge">0</span>
+          </div>
+          <div id="signals-list" class="feed-list"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 4: WATCHLIST & STREAMS -->
+    <section id="view-streams" class="hidden" style="display:flex; flex-direction:column; gap:16px;">
+      <form class="card" onsubmit="saveProfile(event)">
+        <div class="card-header">
+          <div class="card-title">Конструктор профиля бумаги</div>
+          <span class="badge">Обновляется без перезапуска</span>
+        </div>
+        <div class="form-grid" style="margin-bottom:12px;">
+          <label class="field">Тикер MOEX
+            <input id="prof-ticker" type="text" required placeholder="SBER" />
+          </label>
+          <label class="field">Сектор (автоподписка)
+            <select id="prof-sector">
+              <option value="banks">banks (банки)</option>
+              <option value="oil_gas">oil_gas (нефтегаз)</option>
+              <option value="tech">tech (технологии)</option>
+              <option value="general">general (общий)</option>
+            </select>
+          </label>
+          <label class="field" style="justify-content:center;">
+            <span>Статус мониторинга</span>
+            <span style="display:flex; align-items:center; gap:8px; color:var(--text); margin-top:6px;">
+              <input id="prof-enabled" type="checkbox" checked style="width:16px; height:16px;" /> Включён
+            </span>
+          </label>
+        </div>
+        <div class="form-grid" style="margin-bottom:14px;">
+          <label class="field">Ключевые слова (через запятую)
+            <input id="prof-inc" type="text" placeholder="сбер, сбербанк, греф" />
+          </label>
+          <label class="field">Стоп-слова (отсев спама)
+            <input id="prof-exc" type="text" placeholder="сберспасибо, промокод" />
+          </label>
+          <label class="field">Прямые TG-каналы эмитента
+            <input id="prof-tg" type="text" placeholder="sberbank" />
+          </label>
+          <label class="field">Прямые RSS URL
+            <input id="prof-rss" type="text" placeholder="https://..." />
+          </label>
+        </div>
+        <button type="submit" class="btn btn-primary">Сохранить профиль бумаги</button>
+      </form>
+
+      <div id="profiles-grid" class="grid-equal"></div>
+    </section>
+
+    <!-- TAB 5: SETTINGS & HEALTH -->
+    <section id="view-settings" class="grid-equal hidden">
+      <form class="card" onsubmit="saveControl(event)">
+        <div class="card-header">
+          <div class="card-title">Режим, риски и модели AITunnel</div>
+          <button type="button" class="btn btn-xs" onclick="loadAitunnelModels()">Загрузить список моделей</button>
+        </div>
+        <div class="form-grid" style="margin-bottom:12px;">
+          <label class="field">Режим торговли
+            <select id="ctrl-mode">
+              <option value="PAUSED">PAUSED (только мониторинг)</option>
+              <option value="PAPER">PAPER (виртуальный брокер)</option>
+              <option value="SANDBOX">SANDBOX (песочница Т-Инвестиций)</option>
+              <option value="LIVE">LIVE (реальный счёт)</option>
+            </select>
+          </label>
+          <label class="field">Макс. позиция (доля 0.01–0.5)
+            <input id="ctrl-max-pos" type="number" step="0.01" min="0.01" max="0.5" />
+          </label>
+          <label class="field">Дневной лимит убытка
+            <input id="ctrl-daily-loss" type="number" step="0.005" min="0.005" max="0.2" />
+          </label>
+          <label class="field">Мин. уверенность LLM
+            <input id="ctrl-min-conf" type="number" step="0.05" min="0.1" max="1.0" />
+          </label>
+          <label class="field">Макс. спред (%)
+            <input id="ctrl-max-spread" type="number" step="0.05" min="0.05" max="5.0" />
+          </label>
+        </div>
+        <div class="form-grid" style="margin-bottom:16px;">
+          <label class="field">Tier-1 модель (фильтр новостей)
+            <input id="ctrl-fast-model" type="text" list="aitunnel-models-list" />
+          </label>
+          <label class="field">Tier-2 модель (стратег)
+            <input id="ctrl-smart-model" type="text" list="aitunnel-models-list" />
+          </label>
+          <datalist id="aitunnel-models-list"></datalist>
+        </div>
+        <button type="submit" class="btn btn-primary" style="width:100%; justify-content:center;">Применить настройки</button>
+      </form>
+
+      <div class="card">
+        <div class="card-header">
+          <div class="card-title">Диагностика подключений (Pre-flight)</div>
+          <button class="btn btn-primary btn-xs" onclick="runHealthCheck(this)">Проверить все сервисы</button>
+        </div>
+        <div id="health-list" class="feed-list">
+          <div class="feed-item muted">Нажмите «Проверить все сервисы», чтобы в реальном времени протестировать MOEX, Т-Инвестиции, AITunnel, RSS и Telegram.</div>
+        </div>
+      </div>
+    </section>
+  </div>
+
+  <div id="toast"></div>
+
+  <script>
+    let currentTab = 'overview';
+    let cachedAudit = { signals: [], decisions: [] };
+    let lastOverview = null;
+
+    function toast(msg) {
+      const el = document.getElementById('toast');
+      el.textContent = msg;
+      el.classList.add('show');
+      setTimeout(() => el.classList.remove('show'), 3200);
+    }
+
+    function switchTab(tab) {
+      currentTab = tab;
+      ['overview', 'radar', 'audit', 'streams', 'settings'].forEach(t => {
+        document.getElementById('view-' + t).classList.toggle('hidden', t !== tab);
+        document.getElementById('tab-' + t).classList.toggle('active', t === tab);
+      });
+      if (tab === 'audit') loadAudit();
+      if (tab === 'streams') loadProfiles();
+    }
+
+    function fmtNum(v, dec = 2) {
+      return (v === null || v === undefined) ? '—' : Number(v).toLocaleString('ru-RU', { minimumFractionDigits: dec, maximumFractionDigits: dec });
+    }
+
+    function signedCls(v) { return v > 0 ? 'pos-green' : (v < 0 ? 'neg-red' : 'muted'); }
+
+    function renderEquitySVG(points) {
+      const box = document.getElementById('equity-chart-box');
+      if (!points || points.length < 2) {
+        box.innerHTML = '<div style="height:100%;display:flex;align-items:center;justify-content:center;color:var(--muted);font-size:13px;">Накопление точек капитала... Нажмите «Обновить MOEX» для первой точки.</div>';
+        return;
+      }
+      const w = 720, h = 230, pad = 28;
+      const vals = points.map(p => p.equity);
+      const minV = Math.min(...vals), maxV = Math.max(...vals);
+      const span = (maxV - minV) || 1;
+      const coords = points.map((p, i) => {
+        const x = pad + (i / (points.length - 1)) * (w - pad * 2);
+        const y = h - pad - ((p.equity - minV) / span) * (h - pad * 2);
+        return [x.toFixed(1), y.toFixed(1)];
+      });
+      const poly = coords.map(c => c.join(',')).join(' ');
+      const area = `${coords[0][0]},${h - pad} ${poly} ${coords[coords.length - 1][0]},${h - pad}`;
+      const isUp = vals[vals.length - 1] >= vals[0];
+      const stroke = isUp ? '#10b981' : '#f43f5e';
+      document.getElementById('chart-range').textContent = `Min ${fmtNum(minV, 0)} ₽ · Max ${fmtNum(maxV, 0)} ₽`;
+      box.innerHTML = `
+        <svg viewBox="0 0 ${w} ${h}" style="width:100%;height:100%;overflow:visible;">
+          <defs>
+            <linearGradient id="eqGrad" x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0%" stop-color="${stroke}" stop-opacity="0.32"/>
+              <stop offset="100%" stop-color="${stroke}" stop-opacity="0.0"/>
+            </linearGradient>
+          </defs>
+          <polygon points="${area}" fill="url(#eqGrad)" />
+          <polyline points="${poly}" fill="none" stroke="${stroke}" stroke-width="2.5" stroke-linejoin="round" />
+          <circle cx="${coords[coords.length-1][0]}" cy="${coords[coords.length-1][1]}" r="4.5" fill="${stroke}" />
+        </svg>`;
+    }
+
+    async function loadOverview() {
+      const res = await fetch('/api/overview');
+      const data = await res.json();
+      lastOverview = data;
+      const ctrl = data.control;
+
+      // Top bar status
+      const dot = document.getElementById('status-dot');
+      dot.className = 'pulse-dot' + (ctrl.kill_switch ? ' killed' : (ctrl.mode === 'PAUSED' ? ' paused' : ''));
+      document.getElementById('header-meta').textContent =
+        `Брокер: ${data.broker_type.toUpperCase()}${data.tinvest_sandbox ? ' (Sandbox)' : ''} · X.com: выкл · Обновлено: ${new Date().toLocaleTimeString()}`;
+
+      const badge = document.getElementById('mode-badge');
+      badge.textContent = ctrl.kill_switch ? 'KILL-SWITCH ON' : `MODE: ${ctrl.mode}`;
+      badge.className = 'badge ' + (ctrl.kill_switch ? 'red' : (ctrl.mode === 'PAUSED' ? 'amber' : 'green'));
+
+      const killBtn = document.getElementById('kill-btn');
+      killBtn.textContent = ctrl.kill_switch ? 'СНЯТЬ KILL-SWITCH' : 'KILL-SWITCH';
+      killBtn.classList.toggle('active', ctrl.kill_switch);
+      document.getElementById('pause-btn').textContent = ctrl.mode === 'PAUSED' ? 'Возобновить' : 'Пауза';
+
+      // KPIs
+      const eq = data.equity_history || [];
+      if (eq.length) {
+        const last = eq[eq.length - 1];
+        document.getElementById('kpi-equity').textContent = `${fmtNum(last.equity, 0)} ₽`;
+        const pnlPct = last.daily_pnl_pct * 100;
+        const pnlEl = document.getElementById('kpi-pnl');
+        pnlEl.textContent = `Дневной PnL: ${pnlPct >= 0 ? '+' : ''}${pnlPct.toFixed(2)}%`;
+        pnlEl.className = 'kpi-sub mono ' + signedCls(pnlPct);
+      }
+      if (data.macro) {
+        const m = data.macro;
+        document.getElementById('kpi-imoex').textContent = m.imoex_value ? fmtNum(m.imoex_value, 1) : '—';
+        const ic = document.getElementById('kpi-imoex-chg');
+        ic.textContent = m.imoex_value ? `${m.imoex_change_pct >= 0 ? '+' : ''}${fmtNum(m.imoex_change_pct)}%` : '—';
+        ic.className = 'kpi-sub mono ' + signedCls(m.imoex_change_pct);
+
+        document.getElementById('kpi-cny').textContent = m.cny_rub ? `${fmtNum(m.cny_rub)} ₽` : '—';
+        const cc = document.getElementById('kpi-cny-chg');
+        cc.textContent = m.cny_rub ? `${m.cny_change_pct >= 0 ? '+' : ''}${fmtNum(m.cny_change_pct)}%` : '—';
+        cc.className = 'kpi-sub mono ' + signedCls(m.cny_change_pct);
+
+        document.getElementById('kpi-rvi').textContent = m.rvi_index ? fmtNum(m.rvi_index) : '—';
+      }
+
+      const openPos = (data.radar || []).filter(r => r.position_qty > 0);
+      const st = data.active_streams;
+      document.getElementById('kpi-pos').textContent = `${openPos.length} / ${st.tickers.length}`;
+      document.getElementById('kpi-streams').textContent = `${st.rss_feeds.length} RSS · ${st.tg_channels.length} TG`;
+
+      const llm = data.llm_stats || { calls: 0, tier1_calls: 0, tier2_calls: 0, total_tokens: 0 };
+      document.getElementById('kpi-llm').textContent = `${llm.calls} вызов.`;
+      document.getElementById('kpi-llm-tokens').textContent = `T1: ${llm.tier1_calls} · T2: ${llm.tier2_calls} · ${fmtNum(llm.total_tokens, 0)} tok`;
+
+      renderEquitySVG(eq);
+
+      // Open Positions list
+      document.getElementById('open-pos-count').textContent = openPos.length;
+      document.getElementById('positions-list').innerHTML = openPos.map(p => `
+        <div class="feed-item">
+          <div class="feed-head">
+            <strong>${p.ticker} <span class="badge">${p.sector}</span></strong>
+            <span class="mono">${p.position_qty} шт. · ${fmtNum(p.position_qty * (p.price || 0), 0)} ₽</span>
+          </div>
+          <div class="feed-head" style="margin-bottom:0;">
+            <span class="muted mono">Цена ${fmtNum(p.price)} ₽ · News ${fmtNum(p.news_score, 3)}</span>
+            <div style="display:flex; gap:6px;">
+              <button class="btn btn-xs" onclick="forceAnalyze('${p.ticker}')">Анализ</button>
+              <button class="btn btn-xs btn-danger" onclick="manualTrade('${p.ticker}','SELL')">Продать</button>
+            </div>
+          </div>
+        </div>
+      `).join('') || '<div class="feed-item muted">Открытых позиций пока нет.</div>';
+
+      // Radar Table
+      document.getElementById('radar-tbody').innerHTML = (data.radar || []).map(r => {
+        const rsi = r.rsi_14 || 50;
+        const rsiCol = rsi >= 70 ? '#f43f5e' : (rsi <= 30 ? '#10b981' : '#6366f1');
+        const ns = r.news_score || 0;
+        return `
+        <tr>
+          <td><strong>${r.ticker}</strong> <span class="badge" style="margin-left:4px;">${r.sector || 'general'}</span></td>
+          <td class="mono">${fmtNum(r.price)}</td>
+          <td class="mono ${signedCls(r.change_pct)}">${r.change_pct >= 0 ? '+' : ''}${fmtNum(r.change_pct)}%</td>
+          <td class="mono">${r.rsi_14 ? fmtNum(r.rsi_14, 1) : '—'}<span class="bar-track"><span class="bar-fill" style="width:${Math.min(100, Math.max(0, rsi))}%;background:${rsiCol};"></span></span></td>
+          <td class="mono ${r.volume_anomaly >= 2.5 ? 'warn-amber' : ''}">x${fmtNum(r.volume_anomaly || 1)}</td>
+          <td class="mono">${fmtNum(r.spread_pct || 0, 3)}%</td>
+          <td class="mono ${signedCls(ns)}">${ns >= 0 ? '+' : ''}${fmtNum(ns, 3)}</td>
+          <td class="mono ${signedCls(r.macro_score)}">${fmtNum(r.macro_score || 0, 3)}</td>
+          <td class="mono">${r.position_qty} шт.</td>
+          <td>
+            <div style="display:flex; gap:5px;">
+              <button class="btn btn-xs" onclick="forceAnalyze('${r.ticker}')">Анализ</button>
+              <button class="btn btn-xs btn-success" onclick="manualTrade('${r.ticker}','BUY')">Купить</button>
+              ${r.position_qty > 0 ? `<button class="btn btn-xs btn-danger" onclick="manualTrade('${r.ticker}','SELL')">Продать</button>` : ''}
+            </div>
+          </td>
+        </tr>`;
+      }).join('') || '<tr><td colspan="10" style="text-align:center;color:var(--muted);padding:24px;">Ожидание данных MOEX...</td></tr>';
+
+      // Fill settings inputs if not focused
+      if (!['INPUT', 'SELECT'].includes(document.activeElement.tagName)) {
+        document.getElementById('ctrl-mode').value = ctrl.mode;
+        document.getElementById('ctrl-max-pos').value = ctrl.max_position_pct;
+        document.getElementById('ctrl-daily-loss').value = ctrl.max_daily_loss_pct;
+        document.getElementById('ctrl-min-conf').value = ctrl.min_confidence;
+        document.getElementById('ctrl-max-spread').value = ctrl.max_spread_pct;
+        document.getElementById('ctrl-fast-model').value = ctrl.fast_model;
+        document.getElementById('ctrl-smart-model').value = ctrl.smart_model;
+      }
+    }
+
+    async function toggleKillSwitch() {
+      await fetch('/api/kill-switch', { method: 'POST' });
+      toast('Статус KILL-SWITCH переключён');
+      loadOverview();
+    }
+
+    async function togglePause() {
+      await fetch('/api/toggle-pause', { method: 'POST' });
+      toast('Режим работы переключён');
+      loadOverview();
+    }
+
+    async function syncNow(btn) {
+      if (btn) btn.disabled = true;
+      try {
+        await fetch('/api/sync-now', { method: 'POST' });
+        toast('Котировки MOEX и портфель обновлены');
+        await loadOverview();
+      } finally {
+        if (btn) btn.disabled = false;
+      }
+    }
+
+    async function forceAnalyze(ticker) {
+      toast(`Запущен анализ Tier-2 LLM для ${ticker}...`);
+      const res = await fetch('/api/analyze/' + ticker, { method: 'POST' });
+      const data = await res.json();
+      toast(`${ticker}: ${data.status} ${data.decision ? '(' + data.decision.action + ')' : (data.message || '')}`);
+      loadOverview();
+      if (currentTab === 'audit') loadAudit();
+    }
+
+    async function manualTrade(ticker, action) {
+      if (!confirm(`Выполнить ручную заявку ${action} по ${ticker}?`)) return;
+      const res = await fetch('/api/trade/manual', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ ticker, action, target_position_pct: 0.05 })
+      });
+      const data = await res.json();
+      toast(data.log || data.message || 'Готово');
+      loadOverview();
+    }
+
+    async function saveControl(e) {
+      e.preventDefault();
+      const body = {
+        mode: document.getElementById('ctrl-mode').value,
+        kill_switch: lastOverview ? lastOverview.control.kill_switch : false,
+        max_position_pct: parseFloat(document.getElementById('ctrl-max-pos').value),
+        max_daily_loss_pct: parseFloat(document.getElementById('ctrl-daily-loss').value),
+        min_confidence: parseFloat(document.getElementById('ctrl-min-conf').value),
+        max_spread_pct: parseFloat(document.getElementById('ctrl-max-spread').value),
+        fast_model: document.getElementById('ctrl-fast-model').value.trim(),
+        smart_model: document.getElementById('ctrl-smart-model').value.trim(),
+      };
+      const res = await fetch('/api/control', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body)
+      });
+      if (res.ok) {
+        toast('Настройки и модели сохранены');
+        loadOverview();
+      } else {
+        const err = await res.json();
+        toast('Ошибка: ' + (err.detail || 'не удалось сохранить'));
+      }
+    }
+
+    async function loadAitunnelModels() {
+      toast('Запрос каталога моделей AITunnel...');
+      const res = await fetch('/api/llm-models');
+      const data = await res.json();
+      const dl = document.getElementById('aitunnel-models-list');
+      dl.innerHTML = (data.models || []).map(m => `<option value="${m}">`).join('');
+      toast(`Загружено моделей AITunnel: ${(data.models || []).length}`);
+    }
+
+    async function runHealthCheck(btn) {
+      btn.disabled = true;
+      document.getElementById('health-list').innerHTML = '<div class="feed-item muted">Проверка всех контуров (5–10 сек)...</div>';
+      try {
+        const res = await fetch('/api/health-check');
+        const data = await res.json();
+        document.getElementById('health-list').innerHTML = data.checks.map(c => {
+          const cls = c.status === 'OK' ? 'green' : (c.status === 'FAIL' ? 'red' : (c.status === 'WARN' ? 'amber' : ''));
+          return `
+            <div class="feed-item">
+              <div class="feed-head" style="margin-bottom:4px;">
+                <strong>${c.service}</strong>
+                <div>
+                  ${c.latency_ms ? `<span class="muted mono" style="margin-right:8px;">${c.latency_ms} мс</span>` : ''}
+                  <span class="badge ${cls}">${c.status}</span>
+                </div>
+              </div>
+              <div class="muted">${c.details}</div>
+            </div>`;
+        }).join('');
+      } finally {
+        btn.disabled = false;
+      }
+    }
+
+    async function loadAudit() {
+      const res = await fetch('/api/audit');
+      cachedAudit = await res.json();
+      renderAudit();
+    }
+
+    function renderAudit() {
+      const tf = (document.getElementById('filter-ticker').value || '').trim().toUpperCase();
+      const sf = document.getElementById('filter-status').value;
+
+      const decs = (cachedAudit.decisions || []).filter(d =>
+        (!tf || d.ticker.includes(tf)) && (sf === 'ALL' || d.status === sf)
+      );
+      document.getElementById('decisions-count').textContent = decs.length;
+      document.getElementById('decisions-list').innerHTML = decs.map(d => `
+        <div class="feed-item">
+          <div class="feed-head">
+            <strong>${d.ticker} · <span class="${d.action==='BUY'?'pos-green':(d.action==='SELL'?'neg-red':'muted')}">${d.action}</span> <span class="muted mono">conf ${(d.confidence*100).toFixed(0)}%</span></strong>
+            <span class="badge ${d.status === 'EXEC' ? 'green' : ''}">${d.status}</span>
+          </div>
+          <p style="margin-bottom:6px;">${d.reasoning}</p>
+          <div class="muted mono">${d.execution_log || d.status_reason} · ${new Date(d.created_at).toLocaleString()}</div>
+        </div>
+      `).join('') || '<div class="feed-item muted">Записей по фильтру нет.</div>';
+
+      const sigs = (cachedAudit.signals || []).filter(s =>
+        !tf || (s.tickers || []).some(t => t.includes(tf))
+      );
+      document.getElementById('signals-count').textContent = sigs.length;
+      document.getElementById('signals-list').innerHTML = sigs.map(s => `
+        <div class="feed-item">
+          <div class="feed-head">
+            <span><strong>${s.source}</strong> <span class="badge">${s.trust_tier}</span></span>
+            <span class="mono ${signedCls(s.sentiment)}">sent ${s.sentiment >= 0 ? '+' : ''}${s.sentiment.toFixed(2)} · imp ${s.impact.toFixed(2)}</span>
+          </div>
+          <p style="margin-bottom:6px;">${s.summary}</p>
+          <div class="muted mono">${s.tickers.length ? s.tickers.join(', ') : (s.is_macro ? 'MACRO' : '—')} · ${new Date(s.published_at).toLocaleString()}</div>
+        </div>
+      `).join('') || '<div class="feed-item muted">Сигналов пока нет.</div>';
+    }
+
+    async function loadProfiles() {
+      const res = await fetch('/api/profiles');
+      const data = await res.json();
+      document.getElementById('profiles-grid').innerHTML = data.profiles.map(p => `
+        <div class="card" style="padding:14px 16px;">
+          <div class="feed-head">
+            <div style="display:flex;align-items:center;gap:8px;">
+              <strong style="font-size:16px;">${p.ticker}</strong>
+              <span class="badge">${p.sector}</span>
+              <span class="badge ${p.enabled ? 'green' : ''}">${p.enabled ? 'ON' : 'OFF'}</span>
+            </div>
+            <div style="display:flex;gap:6px;">
+              <button class="btn btn-xs" onclick="toggleProfile('${p.ticker}', ${!p.enabled})">${p.enabled ? 'Выкл' : 'Вкл'}</button>
+              <button class="btn btn-xs" onclick='fillProfileForm(${JSON.stringify(p)})'>Изм.</button>
+              <button class="btn btn-xs btn-danger" onclick="deleteProfile('${p.ticker}')">Удал.</button>
+            </div>
+          </div>
+          <div style="font-size:12px;margin-top:6px;"><span class="muted">Ключи:</span> ${(p.include_keywords||[]).join(', ') || '—'}</div>
+          <div style="font-size:12px;margin-top:3px;"><span class="muted">Стоп-слова:</span> ${(p.exclude_keywords||[]).join(', ') || '—'}</div>
+          <div style="font-size:12px;margin-top:3px;"><span class="muted">Прямые TG:</span> ${(p.direct_tg||[]).join(', ') || '—'}</div>
+        </div>
+      `).join('');
+    }
+
+    async function toggleProfile(ticker, enabled) {
+      await fetch(`/api/profiles/${ticker}/toggle?enabled=${enabled}`, { method: 'POST' });
+      toast(`${ticker}: ${enabled ? 'включён' : 'отключён'}`);
+      loadProfiles();
+      loadOverview();
+    }
+
+    function fillProfileForm(p) {
+      document.getElementById('prof-ticker').value = p.ticker;
+      document.getElementById('prof-sector').value = p.sector;
+      document.getElementById('prof-enabled').checked = p.enabled;
+      document.getElementById('prof-inc').value = (p.include_keywords || []).join(', ');
+      document.getElementById('prof-exc').value = (p.exclude_keywords || []).join(', ');
+      document.getElementById('prof-tg').value = (p.direct_tg || []).join(', ');
+      document.getElementById('prof-rss').value = (p.direct_rss || []).join(', ');
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    }
+
+    async function saveProfile(e) {
+      e.preventDefault();
+      const splitCsv = id => document.getElementById(id).value.split(',').map(s => s.trim()).filter(Boolean);
+      const body = {
+        ticker: document.getElementById('prof-ticker').value.trim().toUpperCase(),
+        sector: document.getElementById('prof-sector').value,
+        enabled: document.getElementById('prof-enabled').checked,
+        include_keywords: splitCsv('prof-inc'),
+        exclude_keywords: splitCsv('prof-exc'),
+        direct_tg: splitCsv('prof-tg'),
+        direct_rss: splitCsv('prof-rss'),
+      };
+      await fetch('/api/profiles', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body)
+      });
+      toast(`Профиль ${body.ticker} сохранён`);
+      loadProfiles();
+      loadOverview();
+    }
+
+    async function deleteProfile(ticker) {
+      if (!confirm('Удалить профиль ' + ticker + '?')) return;
+      await fetch('/api/profiles/' + ticker, { method: 'DELETE' });
+      toast(`Профиль ${ticker} удалён`);
+      loadProfiles();
+      loadOverview();
+    }
+
+    loadOverview();
+    setInterval(() => {
+      loadOverview();
+      if (currentTab === 'audit') loadAudit();
+    }, 10000);
+  </script>
+</body>
+</html>

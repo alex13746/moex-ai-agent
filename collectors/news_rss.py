@@ -2,35 +2,27 @@ import asyncio
 import hashlib
 import aiohttp
 import feedparser
-from config import MACRO_KEYWORDS, TICKER_KEYWORDS, settings
+from collectors.moex import BROWSER_HEADERS
+from config import settings
+from core.stream_router import StreamRouter
 from models import RawEvent
-
-RSS_FEEDS: list[tuple[str, str]] = [
-    ("rbc", "https://rssexport.rbc.ru/rbcnews/news/30/full.rss"),
-    ("interfax", "https://www.interfax.ru/rss.asp"),
-    ("prime", "https://1prime.ru/export/rss2/index.xml"),
-    ("smartlab", "https://smart-lab.ru/news/rss/"),
-    ("cbr", "https://www.cbr.ru/rss/RssPress"),
-]
-
-
-def match_tags(text: str) -> tuple[list[str], bool]:
-    lowered = text.lower()
-    tickers = [t for t, words in TICKER_KEYWORDS.items() if any(w in lowered for w in words)]
-    is_macro = any(kw in lowered for kw in MACRO_KEYWORDS)
-    return tickers, is_macro
 
 
 class RssNewsCollector:
-    def __init__(self, feeds: list[tuple[str, str]] | None = None):
-        self.feeds = feeds or RSS_FEEDS
+    def __init__(self, router: StreamRouter):
+        self.router = router
         self._seen: set[str] = set()
 
     async def run(self, session: aiohttp.ClientSession, queue: asyncio.Queue[RawEvent]) -> None:
         while True:
-            for source, url in self.feeds:
+            for feed in self.router.get_active_rss_feeds():
+                source_name = f"rss:{feed['name']}"
+                url = feed["url"]
+                trust_tier = feed.get("trust_tier") or self.router.get_trust_tier(source_name)
                 try:
-                    async with session.get(url, timeout=aiohttp.ClientTimeout(total=12)) as resp:
+                    async with session.get(
+                        url, headers=BROWSER_HEADERS, timeout=aiohttp.ClientTimeout(total=12)
+                    ) as resp:
                         if resp.status != 200:
                             continue
                         raw = await resp.text()
@@ -41,23 +33,26 @@ class RssNewsCollector:
                 for entry in parsed.entries[:25]:
                     title = entry.get("title", "").strip()
                     summary = entry.get("summary", "").strip()
-                    uid = hashlib.sha256(f"{source}:{title}".encode()).hexdigest()[:16]
+                    uid = hashlib.sha256(f"{source_name}:{title}".encode()).hexdigest()[:16]
                     if uid in self._seen:
                         continue
 
-                    tickers, is_macro = match_tags(f"{title} {summary}")
-                    if not tickers and not is_macro and source != "cbr":
+                    tickers, is_macro, accepted = self.router.route_text(
+                        f"{title} {summary}", source_name
+                    )
+                    self._seen.add(uid)
+                    if not accepted:
                         continue
 
-                    self._seen.add(uid)
                     await queue.put(
                         RawEvent(
                             uid=uid,
-                            source=f"rss:{source}",
+                            source=source_name,
+                            trust_tier=trust_tier,
                             title=title,
                             text=summary[:1500],
                             candidate_tickers=tickers,
-                            is_macro_candidate=is_macro or source == "cbr",
+                            is_macro_candidate=is_macro,
                         )
                     )
             await asyncio.sleep(settings.rss_poll_sec)

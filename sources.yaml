@@ -1,0 +1,139 @@
+# Профили отслеживаемых бумаг, секторов и источников.
+# При первом запуске импортируются в SQLite и далее редактируются прямо из веб-дашборда.
+
+global_feeds:
+  rss:
+    - name: rbc
+      url: https://rssexport.rbc.ru/rbcnews/news/30/full.rss
+      trust_tier: tier1_media
+    - name: interfax
+      url: https://www.interfax.ru/rss.asp
+      trust_tier: tier1_media
+    - name: prime
+      url: https://1prime.ru/export/rss2/index.xml
+      trust_tier: tier1_media
+    - name: smartlab
+      url: https://smart-lab.ru/news/rss/
+      trust_tier: community_media
+    - name: cbr
+      url: https://www.cbr.ru/rss/RssPress
+      trust_tier: official_disclosure
+  tg_channels:
+    - markettwits
+    - smartlabnews
+    - if_market_news
+    - rbc_news
+
+global_exclude_keywords:
+  - erid
+  - реклама
+  - промокод
+  - розыгрыш
+  - кешбэк
+  - кэшбэк
+  - вакансия
+  - скидка на
+
+macro_keywords:
+  - ключевая ставка
+  - цб рф
+  - набиуллина
+  - инфляция
+  - санкции
+  - ofac
+  - налог на прибыль
+  - рубль
+  - девальвация
+  - минфин
+
+sectors:
+  banks:
+    keywords:
+      - ключевая ставка
+      - цб рф
+      - кредитование
+      - норматив цб
+      - ипотека
+      - банковский сектор
+    tg_channels:
+      - banksta
+      - cbrstocks
+  oil_gas:
+    keywords:
+      - brent
+      - urals
+      - опек
+      - opec
+      - ндпи
+      - демпфер
+      - экспорт нефти
+      - спг
+      - газопровод
+    tg_channels:
+      - markettwits
+  tech:
+    keywords:
+      - минцифры
+      - айти
+      - it-сектор
+      - налог для it
+      - электронная коммерция
+    tg_channels:
+      - markettwits
+
+tickers:
+  SBER:
+    enabled: true
+    sector: banks
+    include_keywords: [сбербанк, сбер, sber, греф]
+    exclude_keywords: [сберспасибо, сбермаркет, сберпрайм, сбермегамаркет, самокат]
+    direct_tg: [sberbank]
+    direct_rss: []
+
+  T:
+    enabled: true
+    sector: banks
+    include_keywords: [т-технологии, т-банк, тинькофф, tcsg]
+    exclude_keywords: [тинькофф мобайл, т-мобайл, путешествия]
+    direct_tg: []
+    direct_rss: []
+
+  LKOH:
+    enabled: true
+    sector: oil_gas
+    include_keywords: [лукойл, lkoh, lukoil, алекперов]
+    exclude_keywords: [азс, заправка, топливная карта]
+    direct_tg: []
+    direct_rss: []
+
+  GAZP:
+    enabled: true
+    sector: oil_gas
+    include_keywords: [газпром, gazp, gazprom, сила сибири, миллер]
+    exclude_keywords: [газпром арена, зенит, азс газпромнефть]
+    direct_tg: []
+    direct_rss: []
+
+  ROSN:
+    enabled: true
+    sector: oil_gas
+    include_keywords: [роснефть, rosn, rosneft, сечин]
+    exclude_keywords: [азс роснефть]
+    direct_tg: []
+    direct_rss: []
+
+  NVTK:
+    enabled: true
+    sector: oil_gas
+    include_keywords: [новатэк, nvtk, novatek, арктик спг, михельсон]
+    exclude_keywords: []
+    direct_tg: []
+    direct_rss: []
+
+  YDEX:
+    enabled: true
+    sector: tech
+    include_keywords: [яндекс, ydex, yandex]
+    exclude_keywords: [яндекс такси, яндекс еда, яндекс лавка, яндекс музыка, яндекс плюс, кинопоиск]
+    direct_tg: []
+    direct_rss: []

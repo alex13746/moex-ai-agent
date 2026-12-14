@@ -1,0 +1,5 @@
+# Замените agent.yourdomain.ru на ваш домен (A-запись должна вести на IP российского VPS).
+# Caddy автоматически выпустит и продлит SSL-сертификат Let's Encrypt.
+agent.yourdomain.ru {
+    reverse_proxy moex-agent:8000
+}

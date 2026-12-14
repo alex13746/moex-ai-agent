@@ -9,10 +9,13 @@ class BaseBroker(ABC):
         ...
 
     @abstractmethod
+    async def ensure_instrument(self, ticker: str) -> None:
+        ...
+
+    @abstractmethod
     async def get_portfolio_summary(
         self, prices: dict[str, float] | None = None
     ) -> tuple[float, dict[str, int]]:
-        """Возвращает (текущая стоимость портфеля в ₽, {ticker: количество_акций})."""
         ...
 
     @abstractmethod

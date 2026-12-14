@@ -1,14 +1,19 @@
 import json
 import re
+import time
 from openai import AsyncOpenAI
 from config import settings
+from core.storage import AgentStorage
 from models import MacroSnapshot, NewsSignal, RawEvent, TickerDynamicState, TradeDecision
 
 
 class LLMAnalyzer:
-    def __init__(self):
+    """Двухконтурный LLM-анализатор, подключённый через AITUNNEL (https://api.aitunnel.ru/v1/)."""
+
+    def __init__(self, storage: AgentStorage | None = None):
+        self.storage = storage
         self.client = AsyncOpenAI(
-            api_key=settings.llm_api_key,
+            api_key=settings.llm_api_key or "not-set",
             base_url=settings.llm_base_url,
         )
 
@@ -24,51 +29,82 @@ class LLMAnalyzer:
             return text[start : end + 1]
         return text
 
-    async def _complete_json(self, model: str, prompt: str, temperature: float) -> str:
+    async def _complete_json(
+        self, model: str, prompt: str, temperature: float, tier: str = "tier1"
+    ) -> str:
         kwargs = {
             "model": model,
             "messages": [{"role": "user", "content": prompt}],
         }
-        # Reasoning-модели (например deepseek-reasoner) могут не поддерживать temperature/response_format
-        if "reasoner" not in model.lower():
+        lowered = model.lower()
+        if "reasoner" not in lowered and "o1" not in lowered and "o3" not in lowered:
             kwargs["temperature"] = temperature
-            kwargs["response_format"] = {"type": "json_object"}
 
+        t0 = time.perf_counter()
         resp = await self.client.chat.completions.create(**kwargs)
+        latency_ms = int((time.perf_counter() - t0) * 1000)
+
+        usage = getattr(resp, "usage", None)
+        if self.storage:
+            await self.storage.record_llm_usage(
+                tier=tier,
+                model=model,
+                prompt_tokens=int(getattr(usage, "prompt_tokens", 0) or 0),
+                completion_tokens=int(getattr(usage, "completion_tokens", 0) or 0),
+                latency_ms=latency_ms,
+            )
+
         content = resp.choices[0].message.content or ""
         return self._extract_json(content)
 
-    async def score_event(self, event: RawEvent) -> NewsSignal | None:
-        """Контур 1 (быстрая модель): превращает сырое событие в структурированный сигнал."""
+    async def list_available_models(self) -> list[str]:
+        if not settings.llm_api_key:
+            return []
+        try:
+            res = await self.client.models.list()
+            return sorted(m.id for m in res.data if getattr(m, "id", None))
+        except Exception:
+            return []
+
+    async def score_event(
+        self, event: RawEvent, active_tickers: list[str], model: str | None = None
+    ) -> NewsSignal | None:
         if not settings.llm_api_key:
             return None
 
+        chosen_model = model or settings.fast_model
         prompt = f"""Ты аналитик российского фондового рынка (Мосбиржа / MOEX).
-Оцени новость из источника {event.source}.
+Оцени новость.
+Источник: {event.source} (уровень доверия: {event.trust_tier})
+Предполагаемые тикеры: {event.candidate_tickers}
 Заголовок: {event.title}
 Текст: {event.text}
-Доступные тикеры для отслеживания: {settings.watchlist}
+Активные тикеры в портфеле: {active_tickers}
 
-Верни СТРОГО JSON следующей структуры (без пояснений вокруг):
+Учитывай уровень доверия: official_disclosure и official_issuer имеют максимальный вес;
+telegram_aggregator без подтверждения оценивай осторожнее (меньше impact).
+
+Верни СТРОГО JSON (без пояснений вокруг):
 {{
   "summary": "краткая суть в 1 предложении на русском",
-  "tickers": ["список реально затронутых тикеров из доступных, или []"],
+  "tickers": ["список реально затронутых тикеров из активных, или []"],
   "is_macro": true/false,
   "sentiment": float от -1.0 (сильный негатив) до 1.0 (сильный позитив),
   "impact": float от 0.0 (шум/кликбейт) до 1.0 (критически важно: дивиденды, отчёт, санкции, M&A),
-  "half_life_minutes": int (15-60 для слухов/интрадей, 180-720 для отчётов, 1440-4320 для ставки ЦБ и санкций)
+  "half_life_minutes": int (15-60 для слухов, 180-720 для отчётов, 1440-4320 для ставки ЦБ/санкций)
 }}"""
 
         try:
-            raw_json = await self._complete_json(settings.fast_model, prompt, temperature=0.1)
+            raw_json = await self._complete_json(chosen_model, prompt, temperature=0.1, tier="tier1")
             data = json.loads(raw_json)
             if float(data.get("impact", 0.0)) < 0.15:
                 return None
 
-            valid_tickers = [t for t in data.get("tickers", []) if t in settings.watchlist]
+            valid_tickers = [t for t in data.get("tickers", []) if t in active_tickers]
             return NewsSignal(
                 uid=event.uid,
                 source=event.source,
+                trust_tier=event.trust_tier,
                 summary=data["summary"],
                 tickers=valid_tickers,
                 is_macro=bool(data.get("is_macro", False)),
@@ -86,20 +122,21 @@ class LLMAnalyzer:
         state: TickerDynamicState,
         macro: MacroSnapshot,
         current_qty: int,
+        model: str | None = None,
     ) -> TradeDecision:
-        """Контур 2 (думающая модель): анализирует динамическую картину и принимает решение."""
         if not settings.llm_api_key:
             return TradeDecision(
                 ticker=state.ticker,
                 action="HOLD",
                 confidence=0.0,
                 target_position_pct=0.0,
-                reasoning="Не задан LLM_API_KEY в .env",
+                reasoning="Не задан LLM_API_KEY (AITunnel) в .env",
             )
 
+        chosen_model = model or settings.smart_model
         snap = state.last_snapshot
         recent_news = [
-            f"- [{s.source}] (sent={s.sentiment:+.2f}, imp={s.impact:.2f}): {s.summary}"
+            f"- [{s.source} | {s.trust_tier}] (sent={s.sentiment:+.2f}, imp={s.impact:.2f}): {s.summary}"
             for s in state.active_signals[-8:]
         ]
 
@@ -139,7 +176,7 @@ class LLMAnalyzer:
 }}"""
 
         try:
-            raw_json = await self._complete_json(settings.smart_model, prompt, temperature=0.2)
+            raw_json = await self._complete_json(chosen_model, prompt, temperature=0.2, tier="tier2")
             return TradeDecision.model_validate_json(raw_json)
         except Exception as e:
             return TradeDecision(
@@ -147,5 +184,5 @@ class LLMAnalyzer:
                 action="HOLD",
                 confidence=0.0,
                 target_position_pct=0.0,
-                reasoning=f"Ошибка LLM Tier-2: {e}",
+                reasoning=f"Ошибка LLM Tier-2 ({chosen_model}): {e}",
             )

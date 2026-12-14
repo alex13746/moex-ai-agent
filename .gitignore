@@ -12,7 +12,10 @@ env/
 .env
 *.session
 *.session-journal
+data/
 *.db
+*.db-wal
+*.db-shm
 *.sqlite3
 logs/
 

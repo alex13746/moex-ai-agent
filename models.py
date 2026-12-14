@@ -3,9 +3,38 @@ from typing import Literal
 from pydantic import BaseModel, Field
 
 
+class TickerProfile(BaseModel):
+    ticker: str
+    enabled: bool = True
+    sector: str = "general"
+    include_keywords: list[str] = Field(default_factory=list)
+    exclude_keywords: list[str] = Field(default_factory=list)
+    direct_tg: list[str] = Field(default_factory=list)
+    direct_rss: list[str] = Field(default_factory=list)
+
+
+class AgentControlState(BaseModel):
+    mode: Literal["PAUSED", "PAPER", "SANDBOX", "LIVE"] = "PAUSED"
+    kill_switch: bool = False
+    max_position_pct: float = 0.15
+    max_spread_pct: float = 0.5
+    min_confidence: float = 0.65
+    max_daily_loss_pct: float = 0.03
+    fast_model: str = "deepseek-v4-flash"
+    smart_model: str = "deepseek-v4-pro"
+    updated_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
+
+
+class ManualTradeRequest(BaseModel):
+    ticker: str
+    action: Literal["BUY", "SELL"]
+    target_position_pct: float = Field(default=0.05, ge=0.01, le=0.25)
+
+
 class RawEvent(BaseModel):
     uid: str
     source: str
+    trust_tier: str = "community_media"
     title: str
     text: str
     candidate_tickers: list[str] = Field(default_factory=list)
@@ -20,8 +49,8 @@ class MarketSnapshot(BaseModel):
     volume_today: int
     bid: float | None = None
     offer: float | None = None
-    rsi_14: float | None = None          # 10-минутный RSI(14)
-    volume_anomaly: float = 1.0          # отношение объёма последней свечи к среднему
+    rsi_14: float | None = None
+    volume_anomaly: float = 1.0
     timestamp: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
 
     @property
@@ -36,13 +65,14 @@ class MacroSnapshot(BaseModel):
     imoex_change_pct: float = 0.0
     cny_rub: float | None = None
     cny_change_pct: float = 0.0
-    rvi_index: float | None = None       # индекс волатильности Мосбиржи
+    rvi_index: float | None = None
     updated_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
 
 
 class NewsSignal(BaseModel):
     uid: str
     source: str
+    trust_tier: str = "community_media"
     summary: str
     tickers: list[str] = Field(default_factory=list)
     is_macro: bool = False

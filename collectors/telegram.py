@@ -1,13 +1,14 @@
 import asyncio
 import hashlib
 from telethon import TelegramClient, events
-from collectors.news_rss import match_tags
 from config import settings
+from core.stream_router import StreamRouter
 from models import RawEvent
 
 
 class TelegramCollector:
-    def __init__(self):
+    def __init__(self, router: StreamRouter):
+        self.router = router
         self.enabled = bool(settings.tg_api_id and settings.tg_api_hash)
         self.client = (
             TelegramClient(settings.tg_session_name, settings.tg_api_id, settings.tg_api_hash)
@@ -20,24 +21,28 @@ class TelegramCollector:
             print("[TG] Пропущен: не заданы TG_API_ID / TG_API_HASH в .env")
             return
 
-        @self.client.on(events.NewMessage(chats=settings.tg_channels))
+        channels = self.router.get_active_tg_channels()
+        if not channels:
+            print("[TG] Пропущен: нет активных Telegram-каналов в профилях")
+            return
+
+        @self.client.on(events.NewMessage(chats=channels))
         async def handler(event):
             text = (event.raw_text or "").strip()
-            if len(text) < 25:
-                return
-
-            tickers, is_macro = match_tags(text)
-            if not tickers and not is_macro:
-                return
-
             chat = await event.get_chat()
             channel_name = getattr(chat, "username", None) or str(event.chat_id)
-            uid = hashlib.sha256(f"tg:{channel_name}:{event.id}".encode()).hexdigest()[:16]
+            source = f"tg:@{channel_name}"
 
+            tickers, is_macro, accepted = self.router.route_text(text, source)
+            if not accepted:
+                return
+
+            uid = hashlib.sha256(f"{source}:{event.id}".encode()).hexdigest()[:16]
             await queue.put(
                 RawEvent(
                     uid=uid,
-                    source=f"tg:@{channel_name}",
+                    source=source,
+                    trust_tier=self.router.get_trust_tier(source),
                     title=text.splitlines()[0][:140],
                     text=text[:2000],
                     candidate_tickers=tickers,
@@ -46,5 +51,5 @@ class TelegramCollector:
             )
 
         await self.client.start()
-        print(f"[TG] Подключён к {len(settings.tg_channels)} каналам")
+        print(f"[TG] Подключён к {len(channels)} каналам: {channels}")
         await self.client.run_until_disconnected()

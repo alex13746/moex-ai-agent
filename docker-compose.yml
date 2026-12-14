@@ -1,0 +1,31 @@
+services:
+  moex-agent:
+    build: .
+    container_name: moex-ai-agent
+    restart: unless-stopped
+    env_file:
+      - .env
+    ports:
+      - "8000:8000"
+    volumes:
+      - ./data:/app/data
+      - ./certs:/app/certs:ro
+      - ./sources.yaml:/app/sources.yaml
+      - ./moex_agent_session.session:/app/moex_agent_session.session
+
+  # Раскомментируйте блок ниже, если привязали домен и нужен автоматический HTTPS:
+  # caddy:
+  #   image: caddy:2-alpine
+  #   container_name: moex-caddy
+  #   restart: unless-stopped
+  #   ports:
+  #     - "80:80"
+  #     - "443:443"
+  #   volumes:
+  #     - ./Caddyfile:/etc/caddy/Caddyfile:ro
+  #     - caddy_data:/data
+  #     - caddy_config:/config
+
+# volumes:
+#   caddy_data:
+#   caddy_config:
