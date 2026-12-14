@@ -1,5 +1,6 @@
-# Профили отслеживаемых бумаг, секторов и источников.
-# При первом запуске импортируются в SQLite и далее редактируются прямо из веб-дашборда.
+# Профили отслеживаемых бумаг, секторов и источников (сбалансированный портфель: 12 активных бумаг).
+# Глобальные ленты, сектора и макро-ключи подхватываются при каждом перезапуске.
+# Тикеры импортируются в SQLite при пустой таблице ticker_profiles и далее редактируются в веб-дашборде.
 
 global_feeds:
   rss:
@@ -18,6 +19,24 @@ global_feeds:
     - name: cbr
       url: https://www.cbr.ru/rss/RssPress
       trust_tier: official_disclosure
+    - name: moex
+      url: https://moex.com/export/news.aspx?cat=
+      trust_tier: official_disclosure
+    - name: vedomosti_markets
+      url: https://www.vedomosti.ru/rss/rubric/finance/markets
+      trust_tier: tier1_media
+    - name: vedomosti_business
+      url: https://www.vedomosti.ru/rss/rubric/business
+      trust_tier: tier1_media
+    - name: vedomosti_macro
+      url: https://www.vedomosti.ru/rss/rubric/economics/macro
+      trust_tier: tier1_media
+    - name: kommersant
+      url: https://www.kommersant.ru/rss/news.xml
+      trust_tier: tier1_media
+    - name: tass
+      url: https://tass.ru/rss/v2.xml
+      trust_tier: tier1_media
   tg_channels:
     - markettwits
     - smartlabnews
@@ -33,6 +52,7 @@ global_exclude_keywords:
   - кэшбэк
   - вакансия
   - скидка на
+  - распродажа
 
 macro_keywords:
   - ключевая ставка
@@ -45,6 +65,7 @@ macro_keywords:
   - рубль
   - девальвация
   - минфин
+  - бюджетное правило
 
 sectors:
   banks:
@@ -71,6 +92,26 @@ sectors:
       - газопровод
     tg_channels:
       - markettwits
+  metals:
+    keywords:
+      - золото
+      - никель
+      - палладий
+      - медь
+      - сталь
+      - экспортная пошлина
+      - металлургия
+    tg_channels:
+      - markettwits
+  retail:
+    keywords:
+      - ритейл
+      - маркетплейс
+      - e-commerce
+      - продовольственная инфляция
+      - розничная торговля
+    tg_channels:
+      - markettwits
   tech:
     keywords:
       - минцифры
@@ -82,6 +123,7 @@ sectors:
       - markettwits
 
 tickers:
+  # --- Финансы и инфраструктура ---
   SBER:
     enabled: true
     sector: banks
@@ -98,27 +140,20 @@ tickers:
     direct_tg: []
     direct_rss: []
 
+  MOEX:
+    enabled: true
+    sector: banks
+    include_keywords: [мосбиржа, московская биржа, moex, объем торгов, обороты торгов]
+    exclude_keywords: []
+    direct_tg: []
+    direct_rss: []
+
+  # --- Нефть и газ ---
   LKOH:
     enabled: true
     sector: oil_gas
     include_keywords: [лукойл, lkoh, lukoil, алекперов]
     exclude_keywords: [азс, заправка, топливная карта]
-    direct_tg: []
-    direct_rss: []
-
-  GAZP:
-    enabled: true
-    sector: oil_gas
-    include_keywords: [газпром, gazp, gazprom, сила сибири, миллер]
-    exclude_keywords: [газпром арена, зенит, азс газпромнефть]
-    direct_tg: []
-    direct_rss: []
-
-  ROSN:
-    enabled: true
-    sector: oil_gas
-    include_keywords: [роснефть, rosn, rosneft, сечин]
-    exclude_keywords: [азс роснефть]
     direct_tg: []
     direct_rss: []
 
@@ -130,10 +165,77 @@ tickers:
     direct_tg: []
     direct_rss: []
 
+  GAZP:
+    enabled: false
+    sector: oil_gas
+    include_keywords: [газпром, gazp, gazprom, сила сибири, миллер]
+    exclude_keywords: [газпром арена, зенит, азс газпромнефть]
+    direct_tg: []
+    direct_rss: []
+
+  ROSN:
+    enabled: false
+    sector: oil_gas
+    include_keywords: [роснефть, rosn, rosneft, сечин]
+    exclude_keywords: [азс роснефть]
+    direct_tg: []
+    direct_rss: []
+
+  # --- Золото и металлы ---
+  PLZL:
+    enabled: true
+    sector: metals
+    include_keywords: [полюс, plzl, polyus, сухой лог, золотодобыча]
+    exclude_keywords: []
+    direct_tg: []
+    direct_rss: []
+
+  GMKN:
+    enabled: true
+    sector: metals
+    include_keywords: [норникель, норильский никель, gmkn, nornickel, потанин]
+    exclude_keywords: [хоккей, баскетбол]
+    direct_tg: []
+    direct_rss: []
+
+  CHMF:
+    enabled: true
+    sector: metals
+    include_keywords: [северсталь, chmf, severstal, мордашов]
+    exclude_keywords: [хоккей, кхл]
+    direct_tg: []
+    direct_rss: []
+
+  # --- Ритейл и e-commerce ---
+  X5:
+    enabled: true
+    sector: retail
+    include_keywords: [икс 5, x5, x5 group, пятерочка, перекресток, чижик]
+    exclude_keywords: [пятёрочка акция, доставка, курьер, скидка, каталог]
+    direct_tg: []
+    direct_rss: []
+
+  OZON:
+    enabled: true
+    sector: retail
+    include_keywords: [озон, ozon, озон банк, ozon fintech]
+    exclude_keywords: [пвз, пункт выдачи, распродажа, промокод, подделка, курьер]
+    direct_tg: []
+    direct_rss: []
+
+  # --- Технологии ---
   YDEX:
     enabled: true
     sector: tech
     include_keywords: [яндекс, ydex, yandex]
     exclude_keywords: [яндекс такси, яндекс еда, яндекс лавка, яндекс музыка, яндекс плюс, кинопоиск]
+    direct_tg: []
+    direct_rss: []
+
+  HEAD:
+    enabled: true
+    sector: tech
+    include_keywords: [хэдхантер, headhunter, head, hh.ru]
+    exclude_keywords: [вакансия, резюме, опрос соискателей, исследование зарплат]
     direct_tg: []
     direct_rss: []
