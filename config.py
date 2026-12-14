@@ -1,4 +1,5 @@
-from typing import Literal
+from typing import Any, Literal
+from pydantic import field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -40,7 +41,7 @@ class Settings(BaseSettings):
     # Telegram (получить на https://my.telegram.org)
     tg_api_id: int | None = None
     tg_api_hash: str | None = None
-    tg_session_name: str = "moex_agent_session"
+    tg_session_name: str = "data/moex_agent_session"
 
     # X.com отключён по умолчанию
     x_enabled: bool = False
@@ -57,6 +58,20 @@ class Settings(BaseSettings):
     market_poll_sec: int = 60
     rss_poll_sec: int = 90
     x_poll_sec: int = 180
+
+    @field_validator("tg_api_id", "tg_api_hash", "x_bearer_token", mode="before")
+    @classmethod
+    def _empty_str_to_none(cls, v: Any) -> Any:
+        if isinstance(v, str) and not v.strip():
+            return None
+        return v
+
+    @field_validator("x_rss_bridge_urls", mode="before")
+    @classmethod
+    def _empty_str_to_list(cls, v: Any) -> Any:
+        if isinstance(v, str) and not v.strip():
+            return []
+        return v
 
 
 settings = Settings()

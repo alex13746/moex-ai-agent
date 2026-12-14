@@ -6,12 +6,11 @@ services:
     env_file:
       - .env
     ports:
-      - "8000:8000"
+      - "${DASHBOARD_PORT:-8000}:${DASHBOARD_PORT:-8000}"
     volumes:
       - ./data:/app/data
       - ./certs:/app/certs:ro
       - ./sources.yaml:/app/sources.yaml
-      - ./moex_agent_session.session:/app/moex_agent_session.session
 
   # Раскомментируйте блок ниже, если привязали домен и нужен автоматический HTTPS:
   # caddy:
